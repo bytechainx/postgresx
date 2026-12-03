@@ -34,6 +34,7 @@
 //! | --- | --- |
 //! | `PostgresPool::connect/new/acquire/acquire_with/execute/query/query_one/query_opt/ping/health_check/stats/summary/close` | `live_connect_ping_health_and_close`、`live_unique_table_roundtrip_and_cleanup`、`live_pool_query_variants_and_error_kinds` |
 //! | `copy_in_bytes` / `copy_out_bytes`（池级 + 连接级） | `live_copy_in_out_roundtrip` |
+//! | `execute_batch` / `query_batch` / `PgStatement`（池级 + 连接级 + 事务级） | `live_batch_read_write_roundtrip` |
 //! | `with_transaction` / `begin`（含 Err 回滚与 Drop 回滚） | `live_unique_table_roundtrip_and_cleanup`、`live_transaction_lifecycle` |
 //! | `PgTransaction` 全 SQL 入口 + `TxStatus` 状态机 | `live_transaction_lifecycle` |
 //! | `PgConnection` 全 SQL 入口 + `begin` | `live_pool_query_variants_and_error_kinds`、`live_transaction_lifecycle` |
@@ -56,10 +57,11 @@ use postgresx::{
     build_client_config, build_client_config_with_ca, build_client_config_with_options,
     ensure_boot_ok, error_from_sqlstate, error_kind_from_sqlstate, host_is_local, map_pool_error,
     map_tokio_error, with_retry_async, with_retry_async_no_wait, with_retry_sync, ErrorKind,
-    MakeRustlsConnect, Migration, Migrator, PgRetryConfig, PostgresConfig, PostgresError,
-    PostgresPool, SslMode, TxStatus, DEFAULT_COPY_IN_MAX_BYTES, DEFAULT_MAX_POOL_SIZE,
-    DEFAULT_PORT, ENV_DATABASE, ENV_HOST, ENV_PASSWORD, ENV_PORT, ENV_SSLMODE, ENV_TLS_SERVER_NAME,
-    ENV_USER, MIGRATION_LOCK_KEY1, MIGRATION_LOCK_KEY2, SCHEMA_MIGRATIONS_TABLE,
+    MakeRustlsConnect, Migration, Migrator, PgRetryConfig, PgStatement, PostgresConfig,
+    PostgresError, PostgresPool, SslMode, ToSql, TxStatus, DEFAULT_COPY_IN_MAX_BYTES,
+    DEFAULT_MAX_POOL_SIZE, DEFAULT_PORT, ENV_DATABASE, ENV_HOST, ENV_PASSWORD, ENV_PORT,
+    ENV_SSLMODE, ENV_TLS_SERVER_NAME, ENV_USER, MIGRATION_LOCK_KEY1, MIGRATION_LOCK_KEY2,
+    SCHEMA_MIGRATIONS_TABLE,
 };
 
 /// live 用例整体超时上限（含建连、往返与清理）。
@@ -1260,6 +1262,125 @@ async fn live_tls_prefer_fails_closed_when_server_tls_on() {
             ping.is_err(),
             "服务端 ssl=on 且证书不受信时，prefer 的 TLS 协商必须失败（fail-closed）"
         );
+        pool.close();
+    })
+    .await
+    .expect("live 用例不得超时");
+}
+
+/// 批量读写三层入口（pool / conn / tx）真实往返：批量写 → 批量读 → 事务内批量。
+#[tokio::test]
+#[ignore = "需要真实 PostgreSQL 实例与 FOUNDATIONX_POSTGRESX_* 环境变量"]
+async fn live_batch_read_write_roundtrip() {
+    tokio::time::timeout(LIVE_TIMEOUT, async {
+        let pool = connect_pool().await;
+        let table = format!("pgx_live_batch_{}", unique_suffix());
+
+        let outcome = async {
+            pool.execute(
+                &format!("CREATE TABLE {table} (id BIGINT PRIMARY KEY, name TEXT NOT NULL)"),
+                &[],
+            )
+            .await?;
+
+            // 空批次是 no-op（不触碰连接）。
+            assert!(pool.execute_batch(&[]).await?.is_empty());
+            assert!(pool.query_batch(&[]).await?.is_empty());
+
+            // 空 sql 在任何 I/O 前被拒绝。
+            let bad = [PgStatement {
+                sql: "  ",
+                params: &[],
+            }];
+            assert!(matches!(
+                pool.execute_batch(&bad).await,
+                Err(PostgresError::Config(_))
+            ));
+
+            // 池级 execute_batch：3 条参数化 INSERT 一次调用。
+            let ids = [1_i64, 2, 3];
+            let names = ["alpha", "beta", "gamma"];
+            let insert_sqls: Vec<String> = (0..3)
+                .map(|_| format!("INSERT INTO {table} (id, name) VALUES ($1, $2)"))
+                .collect();
+            let params: Vec<[&(dyn ToSql + Sync); 2]> = ids
+                .iter()
+                .zip(names.iter())
+                .map(|(id, name)| [id as _, name as _])
+                .collect();
+            let statements: Vec<PgStatement<'_>> = insert_sqls
+                .iter()
+                .zip(params.iter())
+                .map(|(sql, p)| PgStatement { sql, params: p })
+                .collect();
+            let affected = pool.execute_batch(&statements).await?;
+            assert_eq!(affected, vec![1, 1, 1], "批量 INSERT 影响行数应与输入同序");
+
+            // 池级 query_batch：逐 id 查询，返回与输入同序的行集。
+            let select_sqls: Vec<String> = (0..3)
+                .map(|_| format!("SELECT name FROM {table} WHERE id = $1"))
+                .collect();
+            let id_params: Vec<[&(dyn ToSql + Sync); 1]> = ids.iter().map(|id| [id as _]).collect();
+            let queries: Vec<PgStatement<'_>> = select_sqls
+                .iter()
+                .zip(id_params.iter())
+                .map(|(sql, p)| PgStatement { sql, params: p })
+                .collect();
+            let rows = pool.query_batch(&queries).await?;
+            assert_eq!(rows.len(), 3);
+            for (i, row_set) in rows.iter().enumerate() {
+                assert_eq!(row_set.len(), 1);
+                let name: String = row_set[0].get(0);
+                assert_eq!(name, names[i]);
+            }
+
+            // 连接级 execute_batch：借出连接上同语义，写入新值。
+            let mut conn = pool.acquire().await?;
+            let new_names = ["ALPHA", "BETA", "GAMMA"];
+            let update_sqls: Vec<String> = (0..3)
+                .map(|_| format!("UPDATE {table} SET name = $2 WHERE id = $1"))
+                .collect();
+            let update_params: Vec<[&(dyn ToSql + Sync); 2]> = ids
+                .iter()
+                .zip(new_names.iter())
+                .map(|(id, name)| [id as _, name as _])
+                .collect();
+            let updates: Vec<PgStatement<'_>> = update_sqls
+                .iter()
+                .zip(update_params.iter())
+                .map(|(sql, p)| PgStatement { sql, params: p })
+                .collect();
+            let updated = conn.execute_batch(&updates).await?;
+            assert_eq!(updated, vec![1, 1, 1]);
+            drop(conn);
+
+            // 事务级 query_batch：批内仍在同一事务。
+            let tx_table = table.clone();
+            pool.with_transaction(|tx| {
+                Box::pin(async move {
+                    let count_sql = format!("SELECT count(*) FROM {tx_table}");
+                    let count = tx
+                        .query_batch(&[PgStatement {
+                            sql: &count_sql,
+                            params: &[],
+                        }])
+                        .await?;
+                    let total: i64 = count[0][0].get(0);
+                    assert_eq!(total, 3, "事务内应看到批量写入的 3 行");
+                    Ok::<_, postgresx::PostgresError>(())
+                })
+            })
+            .await?;
+
+            Ok::<(), postgresx::PostgresError>(())
+        }
+        .await;
+
+        let cleaned = pool
+            .execute(&format!("DROP TABLE IF EXISTS {table}"), &[])
+            .await;
+        outcome.expect("批量读写往返应成功");
+        cleaned.expect("临时表清理应成功");
         pool.close();
     })
     .await

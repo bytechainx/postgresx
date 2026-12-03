@@ -13,7 +13,7 @@ use postgresx::{
     ensure_boot_ok, error_from_sqlstate, error_kind_from_sqlstate, host_is_local, map_pool_error,
     map_tokio_error, with_retry_async, with_retry_async_no_wait, with_retry_sync, AppliedMigration,
     ChecksumMismatch, ErrorKind, MakeRustlsConnect, Migration, MigrationReport, MigrationStatus,
-    Migrator, PgConnection, PgRetryConfig, PgTransaction, PoolStats, PostgresConfig,
+    Migrator, PgConnection, PgRetryConfig, PgStatement, PgTransaction, PoolStats, PostgresConfig,
     PostgresConfigBuilder, PostgresError, PostgresHealth, PostgresPool, PostgresResult, Row,
     SslMode, ToSql, TxStatus, DEFAULT_COPY_IN_MAX_BYTES, DEFAULT_COPY_OUT_MAX_BYTES,
     DEFAULT_MAX_POOL_SIZE, DEFAULT_PORT, ENV_HOST, ENV_PASSWORD, ENV_URL, MIGRATION_LOCK_KEY1,
@@ -50,6 +50,7 @@ fn public_types_are_thread_safe() {
     assert_send_sync::<PostgresPool>();
     assert_send_sync::<PgConnection>();
     assert_send_sync::<PgTransaction>();
+    assert_send_sync::<PgStatement<'static>>();
     assert_send_sync::<PostgresConfig>();
     assert_send_sync::<PostgresConfigBuilder>();
     assert_send_sync::<PostgresError>();

@@ -22,6 +22,10 @@
 
 ### 新增
 
+- 批量参数化读写：`PgStatement { sql, params }` + `execute_batch` / `query_batch`，
+  在 `PostgresPool` / `PgConnection` / `PgTransaction` 三层同一入口——同一连接上并发下发
+  （协议级 pipeline），返回与输入同序的影响行数 / 行集。非事务语义（部分提交，重试须
+  记录级幂等），空批次 no-op，空 `sql` fail-closed，全批共享一次 `operation_timeout`。
 - `tests/e2e_postgres.rs`：核对器口径公开面真连（`e2e_postgres_all_public_api`，默认 `#[ignore]`）。不改运行时行为。
 - 去掉清单幽灵条目 `fn RustlsStream`（`public-api` 的 `RustlsStream<S>::poll_*` 不是自由函数）。
 

@@ -14,6 +14,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio_postgres::types::ToSql;
 use tokio_postgres::Row;
 
+use crate::batch::{self, PgStatement};
 use crate::error::{map_tokio_error, PostgresError, PostgresResult};
 use crate::guard::PooledObjectGuard;
 use crate::tx::PgTransaction;
@@ -130,6 +131,63 @@ impl PgConnection {
             }
             Err(error) => Err(PostgresError::Timeout(format!(
                 "postgres query_opt 超时；连接已丢弃: {error}"
+            ))),
+        }
+    }
+
+    /// 批量参数化 `EXECUTE`：同一连接上并发下发（协议级 pipeline），
+    /// 返回与输入同序的影响行数。空批次返回空 `Vec`（不触碰连接）。
+    ///
+    /// 全部语句在任何 I/O 前完成形状校验；全批共享一次 `operation_timeout`。
+    /// **部分提交**：首个错误立即返回，其余在途语句可能已在服务端完成，
+    /// 重试须由调用方做记录级幂等。超时/取消时连接脱池。
+    pub async fn execute_batch(
+        &mut self,
+        statements: &[PgStatement<'_>],
+    ) -> PostgresResult<Vec<u64>> {
+        batch::validate_statements(statements)?;
+        if statements.is_empty() {
+            return Ok(Vec::new());
+        }
+        let guard = self.take_guard()?;
+        let client: &tokio_postgres::Client = &**guard.object()?;
+        match tokio::time::timeout(
+            self.operation_timeout,
+            batch::execute_all(client, statements),
+        )
+        .await
+        {
+            Ok(result) => {
+                self.client = Some(guard.release()?);
+                result
+            }
+            Err(error) => Err(PostgresError::Timeout(format!(
+                "postgres execute_batch 超时；连接已丢弃: {error}"
+            ))),
+        }
+    }
+
+    /// 批量参数化查询：同一连接上并发下发，返回与输入同序的行集。
+    /// 语义与 [`Self::execute_batch`] 相同（部分提交、共享超时、超时脱池）。
+    pub async fn query_batch(
+        &mut self,
+        statements: &[PgStatement<'_>],
+    ) -> PostgresResult<Vec<Vec<Row>>> {
+        batch::validate_statements(statements)?;
+        if statements.is_empty() {
+            return Ok(Vec::new());
+        }
+        let guard = self.take_guard()?;
+        let client: &tokio_postgres::Client = &**guard.object()?;
+        match tokio::time::timeout(self.operation_timeout, batch::query_all(client, statements))
+            .await
+        {
+            Ok(result) => {
+                self.client = Some(guard.release()?);
+                result
+            }
+            Err(error) => Err(PostgresError::Timeout(format!(
+                "postgres query_batch 超时；连接已丢弃: {error}"
             ))),
         }
     }
