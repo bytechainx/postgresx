@@ -90,6 +90,7 @@
 #![deny(missing_docs)]
 #![deny(unreachable_pub)]
 
+mod batch;
 mod config;
 mod conn;
 mod error;
@@ -100,6 +101,7 @@ mod resilience;
 mod tls;
 mod tx;
 
+pub use batch::PgStatement;
 pub use config::{
     host_is_local, PostgresConfig, PostgresConfigBuilder, SslMode, DEFAULT_MAX_POOL_SIZE,
     DEFAULT_PORT, ENV_ACQUIRE_TIMEOUT_MS, ENV_APPLICATION_NAME, ENV_CONNECT_TIMEOUT_MS,

@@ -7,9 +7,10 @@
 | 入口 | 说明 |
 | --- | --- |
 | `PostgresConfig` / `PostgresConfigBuilder` / `SslMode` | 配置：`from_env` / `from_toml` / `from_url` / `validate` / `builder`；`SslMode::{Disable, Prefer, Require}` |
-| `PostgresPool` | `connect` / `new` / `acquire` / `acquire_with` / `execute` / `query` / `query_one` / `query_opt` / `with_transaction` / `begin` / `copy_in_bytes` / `copy_out_bytes` / `ping` / `health_check` / `stats` / `summary` / `close`；`Clone`（内部 `Arc`） |
+| `PostgresPool` | `connect` / `new` / `acquire` / `acquire_with` / `execute` / `query` / `query_one` / `query_opt` / `execute_batch` / `query_batch` / `with_transaction` / `begin` / `copy_in_bytes` / `copy_out_bytes` / `ping` / `health_check` / `stats` / `summary` / `close`；`Clone`（内部 `Arc`） |
 | `PoolStats` / `PostgresHealth` / `BoxFuture` | 池快照统计、结构化健康检查结果、`with_transaction` 闭包返回的 boxed future 类型 |
-| `PgConnection` | 连接句柄：参数化 SQL + `COPY` 原语 + `DEFAULT_COPY_IN_MAX_BYTES` / `DEFAULT_COPY_OUT_MAX_BYTES`（各 16 MiB） |
+| `PgConnection` | 连接句柄：参数化 SQL + `execute_batch` / `query_batch` + `COPY` 原语 + `DEFAULT_COPY_IN_MAX_BYTES` / `DEFAULT_COPY_OUT_MAX_BYTES`（各 16 MiB） |
+| `PgStatement` | 批量语句：`{ sql, params }`，供 `execute_batch` / `query_batch` 使用（池级 / 连接级 / 事务级同一类型） |
 | `PgTransaction` / `TxStatus` | 事务句柄与准确状态机（`Active` / `Committed` / `RolledBack` / `Failed`） |
 | `Migrator` / `Migration` / `MigrationStatus` / `MigrationReport` / `AppliedMigration` / `ensure_boot_ok` | 迁移：advisory lock + SHA-256 checksum；`verify()` 只校验，不自动执行 DDL；常量 `SCHEMA_MIGRATIONS_TABLE` / `MIGRATION_LOCK_KEY1` / `MIGRATION_LOCK_KEY2` |
 | `MakeRustlsConnect` / `RustlsConnect` / `RustlsStream` / `build_client_config` / `build_client_config_with_ca` / `build_client_config_with_options` | rustls TLS 连接器：webpki 公共根 + 系统信任库、自定义 CA、mTLS |
@@ -60,6 +61,11 @@ pool.close();
 
 - **参数化 SQL 是唯一入口**：所有查询 API 只接受 `$N` 占位符 + `ToSql` 参数；不提供任何把
   字符串拼进 SQL 的公开 API。多语句 `batch_execute` 仅用于 crate 内部受信任迁移脚本，不对外。
+- **批量读写**：`execute_batch` / `query_batch` 接受 `&[PgStatement]`，在同一条连接上并发
+  下发（协议级 pipeline），返回与输入同序的结果。**不是事务**：批内语句互不原子，首个错误
+  返回时其余在途语句可能已完成（部分提交），重试须由调用方做记录级幂等；空批次是 no-op，
+  空 `sql` 在任何 I/O 前被拒绝，全批共享一次 `operation_timeout`（事务内批量沿用 `TxStatus`
+  状态机，失败后可 `ROLLBACK` 整批）。
 - `COPY` 语句名由调用方提供，禁止拼接不可信标识符；载荷受 16 MiB 上限常量约束。
 - 迁移：`verify()` 是启动默认入口，只校验 checksum 与未知版本，**绝不**自动执行 DDL；
   执行 pending 必须显式调用 `apply()`。含 `CREATE INDEX CONCURRENTLY` / `VACUUM` 等

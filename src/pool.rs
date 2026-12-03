@@ -21,6 +21,7 @@ use tokio_postgres::types::ToSql;
 use tokio_postgres::NoTls;
 use tokio_postgres::Row;
 
+use crate::batch::PgStatement;
 use crate::config::{PostgresConfig, SslMode};
 use crate::conn::PgConnection;
 use crate::error::{
@@ -212,6 +213,26 @@ impl PostgresPool {
     ) -> PostgresResult<Option<Row>> {
         let mut conn = self.acquire().await?;
         conn.query_opt(sql, params).await
+    }
+
+    /// 批量参数化 `EXECUTE`：单次借连接，同连接并发下发（协议级 pipeline），
+    /// 返回与输入同序的影响行数。空批次返回空 `Vec`。
+    ///
+    /// **部分提交**：首个错误立即返回，其余在途语句可能已在服务端完成，
+    /// 重试须由调用方做记录级幂等。全批共享一次 `operation_timeout`。
+    pub async fn execute_batch(&self, statements: &[PgStatement<'_>]) -> PostgresResult<Vec<u64>> {
+        let mut conn = self.acquire().await?;
+        conn.execute_batch(statements).await
+    }
+
+    /// 批量参数化查询：单次借连接，同连接并发下发，返回与输入同序的行集。
+    /// 语义与 [`Self::execute_batch`] 相同。
+    pub async fn query_batch(
+        &self,
+        statements: &[PgStatement<'_>],
+    ) -> PostgresResult<Vec<Vec<Row>>> {
+        let mut conn = self.acquire().await?;
+        conn.query_batch(statements).await
     }
 
     /// `COPY ... FROM STDIN`：写入有界字节缓冲，返回影响行数。
