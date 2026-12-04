@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use postgresx::{
     ensure_boot_ok, error_kind_from_sqlstate, host_is_local, AppliedMigration, ErrorKind,
-    Migration, MigrationStatus, Migrator, PgRetryConfig, PostgresConfig, PostgresError,
-    PostgresPool, SslMode, DEFAULT_MAX_POOL_SIZE, DEFAULT_PORT, ENV_HOST, ENV_PASSWORD,
-    MIGRATION_LOCK_KEY1, MIGRATION_LOCK_KEY2, SCHEMA_MIGRATIONS_TABLE,
+    Migration, MigrationStatus, Migrator, PgRetryConfig, PgStatement, PostgresConfig,
+    PostgresError, PostgresPool, SslMode, DEFAULT_MAX_POOL_SIZE, DEFAULT_PORT, ENV_HOST,
+    ENV_PASSWORD, MIGRATION_LOCK_KEY1, MIGRATION_LOCK_KEY2, SCHEMA_MIGRATIONS_TABLE,
 };
 
 /// S-1：crate 提供连接池 / 参数化 SQL / 事务 / 迁移 / TLS / 重试原语，不是 ORM，
@@ -88,9 +88,35 @@ fn assert_field_governance() {
     assert!(!debug.contains("Sup3rSecretValue"));
 }
 
-/// S-3：安全约定——参数化 SQL、非 loopback 强制 TLS、mTLS 成对、超时兜底。
-#[test]
-fn assert_security_conventions() {
+/// S-3：安全约定——批量参数化 SQL、非 loopback 强制 TLS、mTLS 成对、超时兜底。
+#[tokio::test]
+async fn assert_security_conventions() {
+    let mut config = PostgresConfig::default();
+    config.port = 1;
+    let pool = PostgresPool::new(config).expect("离线建池");
+    assert!(pool.execute_batch(&[]).await.expect("空写批次").is_empty());
+    assert!(pool.query_batch(&[]).await.expect("空读批次").is_empty());
+
+    let statements = [
+        PgStatement {
+            sql: "SELECT $1::BIGINT",
+            params: &[&1_i64],
+        },
+        PgStatement {
+            sql: " ",
+            params: &[],
+        },
+    ];
+    let write_error = pool
+        .execute_batch(&statements)
+        .await
+        .expect_err("拒绝空 SQL");
+    let read_error = pool.query_batch(&statements).await.expect_err("拒绝空 SQL");
+    for error in [write_error, read_error] {
+        assert!(matches!(error, PostgresError::Config(_)));
+        assert!(error.to_string().contains("#1"));
+    }
+
     // 非 loopback 主机强制 sslmode=require。
     assert!(PostgresConfig::builder()
         .host("db.example.com")
