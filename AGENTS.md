@@ -49,6 +49,7 @@ docs/
 ├── API.md               # 公开 API 一览与能力边界
 ├── candidate-changes.md # 规格收敛候选改动与裁定记录
 ├── goal-acceptance-2026-12-04.md # 批量读写产品验收记录
+├── goal-acceptance-v0.2.0-2026-12-04.md # v0.2.0 验收记录
 └── 标准.md               # 定位、字段治理与验收标准
 ```
 
@@ -84,4 +85,5 @@ cargo +1.89 check --all-features
 - 术语与领域语言：`CONTEXT.md`
 - 贡献指南：`CONTRIBUTING.md`
 - 变更记录：`CHANGELOG.md`
+- 发布验收：[v0.2.0 验收记录](docs/goal-acceptance-v0.2.0-2026-12-04.md)
 - 基准测试：`benches/hot_path.rs`
