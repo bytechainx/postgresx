@@ -20,7 +20,7 @@ variables:
   MSRV: "1.89"
 
 .rust:
-  image: rust:1.89
+  image: rust:1.90.0-bookworm
   tags: [docker]
   cache:
     key: "$CI_COMMIT_REF_SLUG"
@@ -38,5 +38,5 @@ msrv:
   extends: .rust
   stage: test
   script:
-    - if [ "$MSRV" != "1.89" ]; then rustup toolchain install "$MSRV" --profile minimal; fi
+    - if [ "$MSRV" != "1.90.0" ]; then rustup toolchain install "$MSRV" --profile minimal; fi
     - cargo +"$MSRV" check --all-features

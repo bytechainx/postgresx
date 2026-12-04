@@ -13,7 +13,7 @@
 ### 修正
 
 - 将锁文件中的 `pin-project-lite` 从已撤回的 `0.2.17` 更新到 `0.2.19`。
-- GitLab CI 的 Rust 镜像及工具链安装判断与 MSRV `1.89` 对齐。
+- GitLab CI 的 Rust 镜像从 `rust:1.88` 升至 `rust:1.90.0-bookworm`，与中央模板 `rust.yml` 对齐。该镜像满足 MSRV `1.89` 的工具链要求，`msrv` 作业显式安装并使用 `1.89` 验证。
 - `deny.toml` 新增 `RUSTSEC-2026-0543`（chrono 停维护）书面例外：经 tokio-postgres
   `with-chrono-0_4` feature 传递引入，上游无安全升级；消除期限 2026-12-31。
   修复 GitLab `main` pipeline `supply-chain` job 失败。
