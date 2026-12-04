@@ -24,6 +24,8 @@ fn assert_send_sync<T: Send + Sync>() {}
 
 fn assert_clone<T: Clone>() {}
 
+fn assert_copy<T: Copy>() {}
+
 fn assert_debug<T: std::fmt::Debug>() {}
 
 fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
@@ -78,6 +80,8 @@ fn public_types_are_cloneable_or_debuggable_as_documented() {
     assert_clone::<PgRetryConfig>();
     assert_clone::<MakeRustlsConnect>();
     assert_clone::<PoolStats>();
+    assert_clone::<PgStatement<'static>>();
+    assert_copy::<PgStatement<'static>>();
     assert_debug::<PostgresPool>();
     assert_debug::<PostgresConfig>();
     assert_debug::<PgConnection>();
@@ -160,4 +164,58 @@ fn pool_and_row_reexports_are_usable() {
 
     let _ = Duration::from_secs(1);
     let _ = SslMode::Require.as_str();
+}
+
+#[test]
+fn batch_api_surface_is_accessible() {
+    let param = 1_i64;
+    let params: [&(dyn ToSql + Sync); 1] = [&param];
+    let stmt = PgStatement {
+        sql: "SELECT $1",
+        params: &params,
+    };
+    let copied = stmt;
+    assert_eq!(copied.sql, "SELECT $1");
+    assert_eq!(copied.params.len(), 1);
+
+    fn pool_exec<'a>(
+        pool: &'a PostgresPool,
+        stmts: &'a [PgStatement<'a>],
+    ) -> impl std::future::Future<Output = PostgresResult<Vec<u64>>> + 'a {
+        pool.execute_batch(stmts)
+    }
+    fn pool_query<'a>(
+        pool: &'a PostgresPool,
+        stmts: &'a [PgStatement<'a>],
+    ) -> impl std::future::Future<Output = PostgresResult<Vec<Vec<Row>>>> + 'a {
+        pool.query_batch(stmts)
+    }
+    fn conn_exec<'a>(
+        conn: &'a mut PgConnection,
+        stmts: &'a [PgStatement<'a>],
+    ) -> impl std::future::Future<Output = PostgresResult<Vec<u64>>> + 'a {
+        conn.execute_batch(stmts)
+    }
+    fn conn_query<'a>(
+        conn: &'a mut PgConnection,
+        stmts: &'a [PgStatement<'a>],
+    ) -> impl std::future::Future<Output = PostgresResult<Vec<Vec<Row>>>> + 'a {
+        conn.query_batch(stmts)
+    }
+    fn tx_exec<'a>(
+        tx: &'a mut PgTransaction,
+        stmts: &'a [PgStatement<'a>],
+    ) -> impl std::future::Future<Output = PostgresResult<Vec<u64>>> + 'a {
+        tx.execute_batch(stmts)
+    }
+    fn tx_query<'a>(
+        tx: &'a mut PgTransaction,
+        stmts: &'a [PgStatement<'a>],
+    ) -> impl std::future::Future<Output = PostgresResult<Vec<Vec<Row>>>> + 'a {
+        tx.query_batch(stmts)
+    }
+
+    let _ = (
+        pool_exec, pool_query, conn_exec, conn_query, tx_exec, tx_query,
+    );
 }

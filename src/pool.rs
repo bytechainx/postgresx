@@ -21,7 +21,7 @@ use tokio_postgres::types::ToSql;
 use tokio_postgres::NoTls;
 use tokio_postgres::Row;
 
-use crate::batch::PgStatement;
+use crate::batch::{validate_statements, PgStatement};
 use crate::config::{PostgresConfig, SslMode};
 use crate::conn::PgConnection;
 use crate::error::{
@@ -216,11 +216,17 @@ impl PostgresPool {
     }
 
     /// 批量参数化 `EXECUTE`：单次借连接，同连接并发下发（协议级 pipeline），
-    /// 返回与输入同序的影响行数。空批次返回空 `Vec`。
+    /// 返回与输入同序的影响行数。空批次返回空 `Vec`（不触碰连接）。
     ///
+    /// 池关闭状态、批内空 `sql` 与空批次均在任何连接借用或 I/O 前处理；
     /// **部分提交**：首个错误立即返回，其余在途语句可能已在服务端完成，
     /// 重试须由调用方做记录级幂等。全批共享一次 `operation_timeout`。
     pub async fn execute_batch(&self, statements: &[PgStatement<'_>]) -> PostgresResult<Vec<u64>> {
+        self.ensure_open()?;
+        validate_statements(statements)?;
+        if statements.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut conn = self.acquire().await?;
         conn.execute_batch(statements).await
     }
@@ -231,6 +237,11 @@ impl PostgresPool {
         &self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<Vec<Row>>> {
+        self.ensure_open()?;
+        validate_statements(statements)?;
+        if statements.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut conn = self.acquire().await?;
         conn.query_batch(statements).await
     }
@@ -399,5 +410,124 @@ mod tests {
             Ok(Ok(_)) => panic!("不可达地址不应连接成功"),
             Err(_) => panic!("connect 必须受内部截止时间约束"),
         }
+    }
+
+    fn unreachable_pool_config() -> PostgresConfig {
+        PostgresConfig::builder()
+            .host("127.0.0.1")
+            .port(1)
+            .database("x")
+            .user("x")
+            .sslmode(SslMode::Disable)
+            .connect_timeout(Duration::from_millis(300))
+            .acquire_timeout(Duration::from_millis(500))
+            .operation_timeout(Duration::from_millis(500))
+            .build()
+            .expect("不可达配置本身应合法")
+    }
+
+    #[tokio::test]
+    async fn closed_pool_rejects_batch_operations() {
+        let pool = PostgresPool::new(PostgresConfig::default()).expect("建池");
+        pool.close();
+        let stmts = [PgStatement {
+            sql: "SELECT 1",
+            params: &[],
+        }];
+
+        assert!(matches!(
+            pool.execute_batch(&[]).await,
+            Err(PostgresError::Connection(_))
+        ));
+        assert!(matches!(
+            pool.query_batch(&[]).await,
+            Err(PostgresError::Connection(_))
+        ));
+        assert!(matches!(
+            pool.execute_batch(&stmts).await,
+            Err(PostgresError::Connection(_))
+        ));
+        assert!(matches!(
+            pool.query_batch(&stmts).await,
+            Err(PostgresError::Connection(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn closed_pool_takes_precedence_over_blank_batch_sql() {
+        let pool = PostgresPool::new(PostgresConfig::default()).expect("建池");
+        pool.close();
+        let blank = [PgStatement {
+            sql: " ",
+            params: &[],
+        }];
+        assert!(matches!(
+            pool.execute_batch(&blank).await,
+            Err(PostgresError::Connection(_))
+        ));
+        assert!(matches!(
+            pool.query_batch(&blank).await,
+            Err(PostgresError::Connection(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn empty_batch_is_noop_before_io() {
+        let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
+        let exec_res = pool.execute_batch(&[]).await.expect("空批次应为 no-op");
+        assert!(exec_res.is_empty());
+
+        let query_res = pool.query_batch(&[]).await.expect("空批次应为 no-op");
+        assert!(query_res.is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_sql_in_batch_rejected_before_io() {
+        let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
+        let stmts = [
+            PgStatement {
+                sql: "SELECT 1",
+                params: &[],
+            },
+            PgStatement {
+                sql: "   ",
+                params: &[],
+            },
+        ];
+
+        let exec_err = pool
+            .execute_batch(&stmts)
+            .await
+            .expect_err("空 sql 应在 I/O 前拒绝");
+        assert!(matches!(exec_err, PostgresError::Config(_)));
+        assert!(exec_err.to_string().contains("#1"));
+
+        let query_err = pool
+            .query_batch(&stmts)
+            .await
+            .expect_err("空 sql 应在 I/O 前拒绝");
+        assert!(matches!(query_err, PostgresError::Config(_)));
+        assert!(query_err.to_string().contains("#1"));
+    }
+
+    #[tokio::test]
+    async fn non_empty_batch_on_unreachable_pool_returns_error() {
+        let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
+        let stmts = [PgStatement {
+            sql: "SELECT $1::BIGINT",
+            params: &[&1_i64],
+        }];
+
+        let exec_err = tokio::time::timeout(Duration::from_secs(5), pool.execute_batch(&stmts))
+            .await
+            .expect("execute_batch 不得超时挂起")
+            .expect_err("不可达地址必须返回错误");
+        assert!(exec_err.is_retryable(), "连接失败应可重试: {exec_err}");
+
+        let query_err = tokio::time::timeout(Duration::from_secs(5), pool.query_batch(&stmts))
+            .await
+            .expect("query_batch 不得超时挂起")
+            .expect_err("不可达地址必须返回错误");
+        assert!(query_err.is_retryable(), "连接失败应可重试: {query_err}");
     }
 }

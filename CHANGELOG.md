@@ -13,6 +13,10 @@
 - `deny.toml` 新增 `RUSTSEC-2026-0543`（chrono 停维护）书面例外：经 tokio-postgres
   `with-chrono-0_4` feature 传递引入，上游无安全升级；消除期限 2026-12-31。
   修复 GitLab `main` pipeline `supply-chain` job 失败。
+- `PostgresPool::{execute_batch, query_batch}` 将池关闭检查、批内空 `sql` 校验与空批次
+  no-op 前置到 `acquire()` 之前，使池级入口与 `docs/API.md`「任何 I/O 前拒绝/no-op」
+  声明一致，并补齐批量读写离线单测/集成测试与 `tests/e2e_postgres.rs` `E2E_MANIFEST`
+  9 条公开面条目；同步修正 `docs/标准.md`、`checklist.md` CI 指针与 crate 内部文档。
 
 ### 破坏性变更
 

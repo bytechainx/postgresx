@@ -195,18 +195,20 @@ impl PgTransaction {
     /// 批量参数化 `EXECUTE`：同一事务连接上并发下发（协议级 pipeline），
     /// 返回与输入同序的影响行数。空批次返回空 `Vec`。
     ///
-    /// 与 [`Self::execute`] 同一状态机语义：执行前进入 `Failed`，仅在全部
+    /// 先检查事务为 `Active`，再校验语句和处理空批次。与 [`Self::execute`]
+    /// 同一状态机语义：执行前进入 `Failed`，仅在全部
     /// 成功后回到 `Active`；语句级错误释放连接但保持 `Failed`（可 `ROLLBACK`）。
     /// 批内仍处于同一事务内——任一失败时调用方可回滚整批。
     pub async fn execute_batch(
         &mut self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<u64>> {
+        self.ensure_active()?;
         batch::validate_statements(statements)?;
         if statements.is_empty() {
             return Ok(Vec::new());
         }
-        let guard = self.take_guard()?;
+        let guard = self.take_guard_after_validation()?;
         let client: &tokio_postgres::Client = &**guard.object()?;
         match tokio::time::timeout(
             self.operation_timeout,
@@ -235,11 +237,12 @@ impl PgTransaction {
         &mut self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<Vec<Row>>> {
+        self.ensure_active()?;
         batch::validate_statements(statements)?;
         if statements.is_empty() {
             return Ok(Vec::new());
         }
-        let guard = self.take_guard()?;
+        let guard = self.take_guard_after_validation()?;
         let client: &tokio_postgres::Client = &**guard.object()?;
         match tokio::time::timeout(self.operation_timeout, batch::query_all(client, statements))
             .await

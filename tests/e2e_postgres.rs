@@ -28,8 +28,8 @@ use postgresx::{
     ensure_boot_ok, error_from_sqlstate, error_kind_from_sqlstate, host_is_local, map_pool_error,
     map_tokio_error, with_retry_async, with_retry_async_no_wait, with_retry_sync, AppliedMigration,
     ChecksumMismatch, ErrorKind, MakeRustlsConnect, Migration, MigrationStatus, Migrator,
-    PgRetryConfig, PostgresConfig, PostgresError, PostgresPool, PostgresResult, RustlsConnect,
-    SslMode, TxStatus, DEFAULT_COPY_IN_MAX_BYTES, DEFAULT_COPY_OUT_MAX_BYTES,
+    PgRetryConfig, PgStatement, PostgresConfig, PostgresError, PostgresPool, PostgresResult,
+    RustlsConnect, SslMode, TxStatus, DEFAULT_COPY_IN_MAX_BYTES, DEFAULT_COPY_OUT_MAX_BYTES,
     DEFAULT_MAX_POOL_SIZE, DEFAULT_PORT, ENV_ACQUIRE_TIMEOUT_MS, ENV_APPLICATION_NAME,
     ENV_CONNECT_TIMEOUT_MS, ENV_DATABASE, ENV_HOST, ENV_MAX_POOL_SIZE, ENV_OPERATION_TIMEOUT_MS,
     ENV_PASSWORD, ENV_PORT, ENV_SSLMODE, ENV_TLS_CA_FILE, ENV_TLS_CLIENT_CERT, ENV_TLS_CLIENT_KEY,
@@ -122,7 +122,9 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "PgConnection::copy_in_bytes"),
     ("fn", "PgConnection::copy_out_bytes"),
     ("fn", "PgConnection::execute"),
+    ("fn", "PgConnection::execute_batch"),
     ("fn", "PgConnection::query"),
+    ("fn", "PgConnection::query_batch"),
     ("fn", "PgConnection::query_one"),
     ("fn", "PgConnection::query_opt"),
     ("type", "PgRetryConfig"),
@@ -138,11 +140,16 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "PgRetryConfig::new"),
     ("fn", "PgRetryConfig::with_deadline"),
     ("fn", "PgRetryConfig::without_jitter"),
+    ("type", "PgStatement"),
+    ("field", "PgStatement::params"),
+    ("field", "PgStatement::sql"),
     ("type", "PgTransaction"),
     ("fn", "PgTransaction::commit"),
     ("fn", "PgTransaction::execute"),
+    ("fn", "PgTransaction::execute_batch"),
     ("fn", "PgTransaction::is_active"),
     ("fn", "PgTransaction::query"),
+    ("fn", "PgTransaction::query_batch"),
     ("fn", "PgTransaction::query_one"),
     ("fn", "PgTransaction::query_opt"),
     ("fn", "PgTransaction::rollback"),
@@ -202,10 +209,12 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "PostgresPool::copy_in_bytes"),
     ("fn", "PostgresPool::copy_out_bytes"),
     ("fn", "PostgresPool::execute"),
+    ("fn", "PostgresPool::execute_batch"),
     ("fn", "PostgresPool::health_check"),
     ("fn", "PostgresPool::new"),
     ("fn", "PostgresPool::ping"),
     ("fn", "PostgresPool::query"),
+    ("fn", "PostgresPool::query_batch"),
     ("fn", "PostgresPool::query_one"),
     ("fn", "PostgresPool::query_opt"),
     ("fn", "PostgresPool::stats"),
@@ -823,6 +832,61 @@ async fn e2e_postgres_all_public_api() {
         hit("fn", "PostgresPool::query_opt");
         assert!(none.is_none());
 
+        let blank = [PgStatement {
+            sql: " ",
+            params: &[],
+        }];
+        let batch_insert_sql = format!("INSERT INTO {table} (id, name) VALUES ($1, $2)");
+        let batch_select_sql = format!("SELECT name FROM {table} WHERE id = $1");
+        let p10: &(dyn postgresx::ToSql + Sync) = &10_i64;
+        let n10: &(dyn postgresx::ToSql + Sync) = &"batch_a";
+        let p11: &(dyn postgresx::ToSql + Sync) = &11_i64;
+        let n11: &(dyn postgresx::ToSql + Sync) = &"batch_b";
+        let params10 = [p10, n10];
+        let params11 = [p11, n11];
+        let insert_stmts = [
+            PgStatement {
+                sql: &batch_insert_sql,
+                params: &params10,
+            },
+            PgStatement {
+                sql: &batch_insert_sql,
+                params: &params11,
+            },
+        ];
+        let _ = (insert_stmts[0].sql, insert_stmts[0].params);
+        hit("type", "PgStatement");
+        hit("field", "PgStatement::sql");
+        hit("field", "PgStatement::params");
+        let affected_batch = pool
+            .execute_batch(&insert_stmts)
+            .await
+            .expect("pool execute_batch");
+        assert_eq!(affected_batch, vec![1, 1]);
+        hit("fn", "PostgresPool::execute_batch");
+        let q10 = [p10];
+        let q11 = [p11];
+        let query_stmts = [
+            PgStatement {
+                sql: &batch_select_sql,
+                params: &q10,
+            },
+            PgStatement {
+                sql: &batch_select_sql,
+                params: &q11,
+            },
+        ];
+        let batch_rows = pool
+            .query_batch(&query_stmts)
+            .await
+            .expect("pool query_batch");
+        assert_eq!(batch_rows.len(), 2);
+        assert_eq!(batch_rows[0].len(), 1);
+        assert_eq!(batch_rows[1].len(), 1);
+        assert_eq!(batch_rows[0][0].get::<_, String>(0), "batch_a");
+        assert_eq!(batch_rows[1][0].get::<_, String>(0), "batch_b");
+        hit("fn", "PostgresPool::query_batch");
+
         let copy_table = format!("pgx_e2e_copy_{}", unique_suffix());
         pool.execute(
             &format!("CREATE TABLE {copy_table} (id BIGINT, name TEXT)"),
@@ -884,12 +948,67 @@ async fn e2e_postgres_all_public_api() {
                 .await
                 .expect("tx query_opt");
             hit("fn", "PgTransaction::query_opt");
+            assert!(matches!(
+                tx.execute_batch(&blank).await,
+                Err(PostgresError::Config(_))
+            ));
+            assert!(matches!(
+                tx.query_batch(&blank).await,
+                Err(PostgresError::Config(_))
+            ));
+            assert_eq!(tx.status(), TxStatus::Active);
+            let p12: &(dyn postgresx::ToSql + Sync) = &12_i64;
+            let n12: &(dyn postgresx::ToSql + Sync) = &"batch_tx";
+            let tx_insert_params = [p12, n12];
+            let tx_insert_stmts = [PgStatement {
+                sql: &batch_insert_sql,
+                params: &tx_insert_params,
+            }];
+            let tx_affected = tx
+                .execute_batch(&tx_insert_stmts)
+                .await
+                .expect("tx execute_batch");
+            assert_eq!(tx_affected, vec![1]);
+            hit("fn", "PgTransaction::execute_batch");
+            let tx_query_params = [p12];
+            let tx_query_stmts = [
+                PgStatement {
+                    sql: &batch_select_sql,
+                    params: &tx_query_params,
+                },
+                query_stmts[1],
+            ];
+            let tx_rows = tx
+                .query_batch(&tx_query_stmts)
+                .await
+                .expect("tx query_batch");
+            assert_eq!(tx_rows.len(), 2);
+            assert_eq!(tx_rows[0].len(), 1);
+            assert_eq!(tx_rows[1].len(), 1);
+            assert_eq!(tx_rows[0][0].get::<_, String>(0), "batch_tx");
+            assert_eq!(tx_rows[1][0].get::<_, String>(0), "batch_b");
+            hit("fn", "PgTransaction::query_batch");
             tx.commit().await.expect("commit");
             hit("fn", "PgTransaction::commit");
         }
         {
-            let tx = pool.begin().await.expect("begin2");
-            tx.rollback().await.expect("rollback");
+            let mut tx = pool.begin().await.expect("begin2");
+            assert!(matches!(
+                tx.execute_batch(&insert_stmts[..1]).await,
+                Err(PostgresError::Conflict(_))
+            ));
+            assert_eq!(tx.status(), TxStatus::Failed);
+            for statements in [&blank[..0], &blank[..]] {
+                assert!(matches!(
+                    tx.execute_batch(statements).await,
+                    Err(PostgresError::Backend(_))
+                ));
+                assert!(matches!(
+                    tx.query_batch(statements).await,
+                    Err(PostgresError::Backend(_))
+                ));
+            }
+            tx.rollback().await.expect("冲突后可回滚");
             hit("fn", "PgTransaction::rollback");
         }
 
@@ -916,6 +1035,37 @@ async fn e2e_postgres_all_public_api() {
                 .await
                 .expect("conn opt");
             hit("fn", "PgConnection::query_opt");
+            let conn_update_sql = format!("UPDATE {table} SET name = $1 WHERE id = $2");
+            assert!(matches!(
+                conn.execute_batch(&blank).await,
+                Err(PostgresError::Config(_))
+            ));
+            assert!(matches!(
+                conn.query_batch(&blank).await,
+                Err(PostgresError::Config(_))
+            ));
+            let n10_upd: &(dyn postgresx::ToSql + Sync) = &"batch_a_upd";
+            let conn_upd_params = [n10_upd, p10];
+            let conn_upd_stmts = [PgStatement {
+                sql: &conn_update_sql,
+                params: &conn_upd_params,
+            }];
+            let conn_affected = conn
+                .execute_batch(&conn_upd_stmts)
+                .await
+                .expect("conn execute_batch");
+            assert_eq!(conn_affected, vec![1]);
+            hit("fn", "PgConnection::execute_batch");
+            let conn_rows = conn
+                .query_batch(&query_stmts)
+                .await
+                .expect("conn query_batch");
+            assert_eq!(conn_rows.len(), 2);
+            assert_eq!(conn_rows[0].len(), 1);
+            assert_eq!(conn_rows[1].len(), 1);
+            assert_eq!(conn_rows[0][0].get::<_, String>(0), "batch_a_upd");
+            assert_eq!(conn_rows[1][0].get::<_, String>(0), "batch_b");
+            hit("fn", "PgConnection::query_batch");
             conn.copy_in_bytes(
                 &format!("COPY {copy_table} (id, name) FROM STDIN"),
                 b"4\tfour\n",

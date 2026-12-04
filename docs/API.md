@@ -62,10 +62,10 @@ pool.close();
 - **参数化 SQL 是唯一入口**：所有查询 API 只接受 `$N` 占位符 + `ToSql` 参数；不提供任何把
   字符串拼进 SQL 的公开 API。多语句 `batch_execute` 仅用于 crate 内部受信任迁移脚本，不对外。
 - **批量读写**：`execute_batch` / `query_batch` 接受 `&[PgStatement]`，在同一条连接上并发
-  下发（协议级 pipeline），返回与输入同序的结果。**不是事务**：批内语句互不原子，首个错误
-  返回时其余在途语句可能已完成（部分提交），重试须由调用方做记录级幂等；空批次是 no-op，
-  空 `sql` 在任何 I/O 前被拒绝，全批共享一次 `operation_timeout`（事务内批量沿用 `TxStatus`
-  状态机，失败后可 `ROLLBACK` 整批）。
+  下发（协议级 pipeline），返回与输入同序的结果。三层均先拒绝关池、连接已脱池或事务非
+  `Active`，再拒绝批内空白 `sql`（`Config`），最后对空批次直接返回空结果。
+  合法非空批次共享一次 `operation_timeout`。池级与连接级在首个错误返回时可能部分提交，
+  重试须由调用方做记录级幂等。事务级沿用 `TxStatus` 状态机，语句失败后可 `ROLLBACK` 整批。
 - `COPY` 语句名由调用方提供，禁止拼接不可信标识符；载荷受 16 MiB 上限常量约束。
 - 迁移：`verify()` 是启动默认入口，只校验 checksum 与未知版本，**绝不**自动执行 DDL；
   执行 pending 必须显式调用 `apply()`。含 `CREATE INDEX CONCURRENTLY` / `VACUUM` 等

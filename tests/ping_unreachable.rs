@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use postgresx::{PostgresConfig, PostgresError, PostgresPool, SslMode};
+use postgresx::{PgStatement, PostgresConfig, PostgresError, PostgresPool, SslMode};
 
 /// 必然被拒绝的地址（`127.0.0.1:1`），短超时避免测试拖长。
 fn unreachable_config() -> PostgresConfig {
@@ -84,4 +84,52 @@ async fn execute_on_unreachable_pool_returns_error() {
         Ok(Ok(row)) => panic!("不可达地址不应返回行: {row:?}"),
         Err(_) => panic!("query_one 必须受内部截止时间约束"),
     }
+}
+
+#[tokio::test]
+async fn batch_operations_on_unreachable_pool_respect_pre_io_contract() {
+    let pool = PostgresPool::new(unreachable_config()).expect("建池不联网");
+
+    assert!(pool
+        .execute_batch(&[])
+        .await
+        .expect("空批次应为 no-op")
+        .is_empty());
+    assert!(pool
+        .query_batch(&[])
+        .await
+        .expect("空批次应为 no-op")
+        .is_empty());
+
+    let bad = [PgStatement {
+        sql: "  ",
+        params: &[],
+    }];
+    assert!(matches!(
+        pool.execute_batch(&bad).await,
+        Err(PostgresError::Config(_))
+    ));
+    assert!(matches!(
+        pool.query_batch(&bad).await,
+        Err(PostgresError::Config(_))
+    ));
+
+    let valid = [PgStatement {
+        sql: "SELECT $1::BIGINT",
+        params: &[&1_i64],
+    }];
+    let exec_err = tokio::time::timeout(Duration::from_secs(5), pool.execute_batch(&valid))
+        .await
+        .expect("execute_batch 必须受内部截止时间约束")
+        .expect_err("不可达地址必须返回错误");
+    assert!(exec_err.is_retryable(), "批量执行失败应可重试: {exec_err}");
+
+    let query_err = tokio::time::timeout(Duration::from_secs(5), pool.query_batch(&valid))
+        .await
+        .expect("query_batch 必须受内部截止时间约束")
+        .expect_err("不可达地址必须返回错误");
+    assert!(
+        query_err.is_retryable(),
+        "批量查询失败应可重试: {query_err}"
+    );
 }

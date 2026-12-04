@@ -17,7 +17,9 @@
 ```
 src/
 ├── lib.rs          # 入口 + 公共 API re-export（#![deny(missing_docs)] / #![forbid(unsafe_code)]）
+├── batch.rs        # PgStatement + 批量参数化执行原语（协议级 pipeline）
 ├── error.rs        # PostgresError（#[non_exhaustive]）+ ErrorKind + SQLSTATE 分类 + PostgresResult 别名
+├── guard.rs        # PoolGuard：连接归还/脱池保护
 ├── config.rs       # PostgresConfig 门面：*const 常量、SslMode、定义与 Default/Debug、
 │                   # from_toml/from_url/has_password/builder/to_deadpool_config、host_is_local、内联测试
 ├── config/
@@ -25,22 +27,29 @@ src/
 │   ├── envvars.rs   # from_env 与 env 读取辅助（env_optional / parse_env）
 │   ├── url.rs       # postgres:// URL 解析
 │   └── validate.rs  # validate：必填/非零/mTLS 成对/非 loopback 必须 require
-├── pool.rs         # PostgresPool：acquire/execute/query/with_transaction/ping/health_check/stats/close
-├── conn.rs         # PgConnection：参数化 SQL + COPY IN/OUT 原语与载荷上限常量
-├── tx.rs           # PgTransaction + TxStatus 状态机
+├── pool.rs         # PostgresPool：acquire/execute/query/execute_batch/query_batch/with_transaction/ping/health_check/stats/close
+├── conn.rs         # PgConnection：参数化 SQL + execute_batch/query_batch + COPY IN/OUT 原语与载荷上限常量
+├── tx.rs           # PgTransaction + TxStatus 状态机（含 execute_batch/query_batch）
 ├── migration.rs    # Migrator / Migration：advisory lock + SHA-256 checksum，verify() 不自动 DDL
 ├── resilience.rs   # PgRetryConfig + with_retry_sync/with_retry_async：指数退避 + 抖动 + 总预算
 └── tls.rs          # MakeRustlsConnect / build_client_config*：rustls 连接器（CA / mTLS）
 tests/
+├── aidd_boundary.rs    # AIDD 边界与对抗用例
 ├── api_surface.rs      # 公开 API 面
 ├── config_env.rs       # 环境变量 / TOML / URL 配置
+├── e2e_postgres.rs     # E2E 公开面真连覆盖（默认 #[ignore]）
+├── live_postgres.rs    # 真实 PostgreSQL live 用例（默认 #[ignore]）
 ├── ping_unreachable.rs # 失败路径（127.0.0.1:1）
-└── pure_functions.rs   # SQLSTATE 分类等纯函数
+├── pure_functions.rs   # SQLSTATE 分类等纯函数
+├── sdd_spec.rs         # SDD 规格对照（docs/标准.md §1–§5）
+└── tdd_contracts.rs    # TDD 行为契约与红绿探针
 benches/
-└── hot_path.rs     # 热路径基准（harness = false，支持 --quick）
+└── hot_path.rs         # 热路径基准（harness = false，支持 --quick）
 docs/
-├── API.md          # 公开 API 一览与能力边界
-└── 标准.md         # 定位、字段治理与验收标准
+├── API.md               # 公开 API 一览与能力边界
+├── candidate-changes.md # 规格收敛候选改动与裁定记录
+├── goal-acceptance-2026-12-04.md # 批量读写产品验收记录
+└── 标准.md               # 定位、字段治理与验收标准
 ```
 
 ## 开发约定
@@ -55,12 +64,16 @@ docs/
 - 异步代码使用 tokio，禁止在 async 中做阻塞 I/O
 - 迁移：`verify()` 只校验（checksum / 未知版本），绝不自动执行 DDL；`apply()` 须显式调用；事务块内禁用语句（`CREATE INDEX CONCURRENTLY` / `VACUUM`）保守拒绝
 
-## 门禁三件套（P0）
+## 门禁（P0）
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-features
 cargo test --all-targets
+cargo package --no-verify
+cargo deny check
+cargo +1.89 check --all-features
 ```
 
 ## 相关文档
