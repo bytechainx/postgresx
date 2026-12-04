@@ -1,6 +1,6 @@
 [package]
 name = "postgresx"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.89"
 description = "PostgreSQL adapter with pooled parameterized SQL, transactions, migrations and rustls TLS"
