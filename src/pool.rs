@@ -454,6 +454,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closed_pool_takes_precedence_over_blank_batch_sql() {
+        let pool = PostgresPool::new(PostgresConfig::default()).expect("建池");
+        pool.close();
+        let blank = [PgStatement {
+            sql: " ",
+            params: &[],
+        }];
+        assert!(matches!(
+            pool.execute_batch(&blank).await,
+            Err(PostgresError::Connection(_))
+        ));
+        assert!(matches!(
+            pool.query_batch(&blank).await,
+            Err(PostgresError::Connection(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn empty_batch_is_noop_before_io() {
         let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
         let exec_res = pool.execute_batch(&[]).await.expect("空批次应为 no-op");

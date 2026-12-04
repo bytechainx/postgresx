@@ -40,11 +40,15 @@ impl PgConnection {
         }
     }
 
+    fn discarded_connection() -> PostgresError {
+        PostgresError::Connection("postgres 连接已丢弃".to_string())
+    }
+
     fn take_guard(&mut self) -> PostgresResult<PooledObjectGuard> {
         self.client
             .take()
             .map(PooledObjectGuard::new)
-            .ok_or_else(|| PostgresError::Connection("postgres 连接已丢弃".to_string()))
+            .ok_or_else(Self::discarded_connection)
     }
 
     /// 参数化 `EXECUTE`，返回影响行数。
@@ -138,13 +142,16 @@ impl PgConnection {
     /// 批量参数化 `EXECUTE`：同一连接上并发下发（协议级 pipeline），
     /// 返回与输入同序的影响行数。空批次返回空 `Vec`（不触碰连接）。
     ///
-    /// 全部语句在任何 I/O 前完成形状校验；全批共享一次 `operation_timeout`。
+    /// 先检查连接是否已丢弃，再校验语句和处理空批次。全批共享一次 `operation_timeout`。
     /// **部分提交**：首个错误立即返回，其余在途语句可能已在服务端完成，
     /// 重试须由调用方做记录级幂等。超时/取消时连接脱池。
     pub async fn execute_batch(
         &mut self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<u64>> {
+        self.client
+            .as_ref()
+            .ok_or_else(Self::discarded_connection)?;
         batch::validate_statements(statements)?;
         if statements.is_empty() {
             return Ok(Vec::new());
@@ -173,6 +180,9 @@ impl PgConnection {
         &mut self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<Vec<Row>>> {
+        self.client
+            .as_ref()
+            .ok_or_else(Self::discarded_connection)?;
         batch::validate_statements(statements)?;
         if statements.is_empty() {
             return Ok(Vec::new());
@@ -288,10 +298,7 @@ impl PgConnection {
 
     /// 开启事务，消费本连接。
     pub async fn begin(mut self) -> PostgresResult<PgTransaction> {
-        let client = self
-            .client
-            .take()
-            .ok_or_else(|| PostgresError::Connection("postgres 连接已丢弃".to_string()))?;
+        let client = self.client.take().ok_or_else(Self::discarded_connection)?;
         PgTransaction::begin(client, self.operation_timeout).await
     }
 }
@@ -308,6 +315,28 @@ impl std::fmt::Debug for PgConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn discarded_connection_rejects_empty_and_blank_batches() {
+        let mut conn = PgConnection {
+            client: None,
+            operation_timeout: Duration::from_secs(1),
+        };
+        let blank = [PgStatement {
+            sql: " ",
+            params: &[],
+        }];
+        for statements in [&blank[..0], &blank[..]] {
+            assert!(matches!(
+                conn.execute_batch(statements).await,
+                Err(PostgresError::Connection(_))
+            ));
+            assert!(matches!(
+                conn.query_batch(statements).await,
+                Err(PostgresError::Connection(_))
+            ));
+        }
+    }
 
     #[test]
     fn copy_limits_are_stable() {

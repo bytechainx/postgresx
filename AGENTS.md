@@ -48,6 +48,7 @@ benches/
 docs/
 ├── API.md               # 公开 API 一览与能力边界
 ├── candidate-changes.md # 规格收敛候选改动与裁定记录
+├── goal-acceptance-2026-12-04.md # 批量读写产品验收记录
 └── 标准.md               # 定位、字段治理与验收标准
 ```
 
@@ -63,12 +64,16 @@ docs/
 - 异步代码使用 tokio，禁止在 async 中做阻塞 I/O
 - 迁移：`verify()` 只校验（checksum / 未知版本），绝不自动执行 DDL；`apply()` 须显式调用；事务块内禁用语句（`CREATE INDEX CONCURRENTLY` / `VACUUM`）保守拒绝
 
-## 门禁三件套（P0）
+## 门禁（P0）
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-features
 cargo test --all-targets
+cargo package --no-verify
+cargo deny check
+cargo +1.89 check --all-features
 ```
 
 ## 相关文档
