@@ -1,17 +1,17 @@
 # postgresx checklist
 
-本文件只复述本仓已有门禁，不新增义务。命令差异以 [README.md](README.md)「门禁」（若有）与 `.github/workflows/ci.yml` 为准。`[x]` 表示本轮已在 crate 根目录跑过且退出码为 0。
+本文件只复述本仓已有门禁，不新增义务。命令差异以 [README.md](README.md)「门禁」（若有）与 `.gitlab-ci.yml` 为准。`[x]` 表示本轮已在 crate 根目录跑过且退出码为 0。
 
 来源：工作区 README「质量门禁」默认四条（本仓 README 无「门禁」节）
 
 ## P0
 
-- [ ] `cargo fmt --check`
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] `cargo test --all-targets`
+- [ ] `cargo fmt --all -- --check`
+- [ ] `cargo clippy --all-targets --all-features -- -D warnings`
+- [ ] `cargo test --all-features`（与 `cargo test --all-targets` 均须覆盖，后者不含 doctest）
 - [ ] `cargo package --no-verify`
-- [ ] `cargo deny check`（CI `cargo deny` job 同口径）
-- [ ] MSRV `cargo check --all-features`（CI `msrv 1.89` job，工具链 1.89）
+- [ ] `cargo deny check`（CI `supply-chain` job 同口径）
+- [ ] MSRV `cargo check --all-features`（CI `msrv` job，工具链 1.89）
 
 ## 说明
 

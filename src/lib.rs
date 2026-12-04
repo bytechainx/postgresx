@@ -63,9 +63,10 @@
 //! | 入口 | 说明 |
 //! | --- | --- |
 //! | [`PostgresConfig`] / [`PostgresConfigBuilder`] / [`SslMode`] | 配置：`from_env` / `from_toml` / `from_url` / `validate` / `builder` |
-//! | [`PostgresPool`] | `connect` / `new` / `acquire` / `execute` / `query` / `query_one` / `query_opt` / `with_transaction` / `begin` / `copy_in_bytes` / `copy_out_bytes` / `ping` / `health_check` / `stats` / `close` |
-//! | [`PgConnection`] | 连接句柄：参数化 SQL + `COPY` 原语 + 上限常量 |
-//! | [`PgTransaction`] / [`TxStatus`] | 事务句柄与准确状态机 |
+//! | [`PostgresPool`] | `connect` / `new` / `acquire` / `acquire_with` / `execute` / `query` / `query_one` / `query_opt` / `execute_batch` / `query_batch` / `with_transaction` / `begin` / `copy_in_bytes` / `copy_out_bytes` / `ping` / `health_check` / `stats` / `summary` / `close` |
+//! | [`PgConnection`] | 连接句柄：参数化 SQL + `execute_batch` / `query_batch` + `COPY` 原语 + 上限常量 |
+//! | [`PgStatement`] | 批量语句 `{ sql, params }`（池 / 连接 / 事务三层同一入口） |
+//! | [`PgTransaction`] / [`TxStatus`] | 事务句柄（含 `execute_batch` / `query_batch`）与准确状态机 |
 //! | [`Migrator`] / [`Migration`] / [`MigrationStatus`] | 迁移：advisory lock + checksum 校验，`verify()` 不自动 DDL |
 //! | [`MakeRustlsConnect`] / [`build_client_config`] | rustls TLS 连接器与自定义根证书 |
 //! | [`with_retry_sync`] / [`with_retry_async`] / [`PgRetryConfig`] | 指数退避 + 抖动 + 总预算的重试 |

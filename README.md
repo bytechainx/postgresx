@@ -5,10 +5,12 @@
 
 - 统一错误模型：`PostgresError` / `PostgresResult`，含 SQLSTATE 语义分类与 `is_retryable()`
 - 配置四入口：`from_env()` / `from_toml()` / `from_url()` / `builder()`，密码永不进入日志
-- `PostgresPool`：`acquire` / `execute` / `query` / `query_one` / `query_opt` / `with_transaction`
-  / `ping` / `health_check` / `stats` / `close`，`Clone`（内部 `Arc`）
-- `PgConnection`：参数化 SQL + `COPY IN/OUT` 原语与载荷上限常量
-- `PgTransaction` + `TxStatus`：准确状态机（`Active` / `Committed` / `RolledBack` / `Failed`）
+- `PostgresPool`：`acquire` / `acquire_with` / `execute` / `query` / `query_one` / `query_opt` /
+  `execute_batch` / `query_batch` / `with_transaction` / `begin` / `copy_in_bytes` /
+  `copy_out_bytes` / `ping` / `health_check` / `stats` / `summary` / `close`，`Clone`（内部 `Arc`）
+- `PgConnection`：参数化 SQL + `execute_batch` / `query_batch` + `COPY IN/OUT` 原语与载荷上限常量
+- `PgStatement`：批量参数化读写语句（`{ sql, params }`，协议级 pipeline，空批次 no-op）
+- `PgTransaction` + `TxStatus`：准确状态机（`Active` / `Committed` / `RolledBack` / `Failed`），支持 `execute_batch` / `query_batch`
 - `Migrator`：advisory lock + SHA-256 checksum 校验；`verify()` 只校验，**不**自动执行 DDL
 - rustls TLS：`SslMode::{Disable, Prefer, Require}`、自定义 CA、`rustls-native-certs` 系统根
 - 重试：`PgRetryConfig` + 指数退避 + 抖动 + 总预算（deadline），自实现无外部可靠性框架依赖
