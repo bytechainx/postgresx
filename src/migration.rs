@@ -225,22 +225,35 @@ impl Migrator {
                applied_at TIMESTAMPTZ NOT NULL DEFAULT now()\
              )"
         );
-        self.pool.execute(&sql, &[]).await?;
+        self.pool.execute(&sql, &[]).await.map_err(|error| {
+            error.context_message(&format!(
+                "phase=verify_history_table_create table={SCHEMA_MIGRATIONS_TABLE}"
+            ))
+        })?;
         Ok(())
     }
 
-    /// 读取已应用行（不持锁；apply 路径的锁内重读由内部完成）。
-    pub async fn list_applied(&self) -> PostgresResult<Vec<AppliedMigration>> {
-        self.ensure_table().await?;
+    async fn query_applied_rows(&self, phase: &str) -> PostgresResult<Vec<AppliedMigration>> {
         let sql = format!(
             "SELECT version, name, checksum FROM {SCHEMA_MIGRATIONS_TABLE} ORDER BY version ASC"
         );
-        let rows = self.pool.query(&sql, &[]).await?;
+        let rows = self.pool.query(&sql, &[]).await.map_err(|error| {
+            error.context_message(&format!("phase={phase} table={SCHEMA_MIGRATIONS_TABLE}"))
+        })?;
         let mut applied = Vec::with_capacity(rows.len());
         for row in rows {
-            let version: i64 = row.try_get(0).map_err(map_tokio_error)?;
-            let name: String = row.try_get(1).map_err(map_tokio_error)?;
-            let checksum: String = row.try_get(2).map_err(map_tokio_error)?;
+            let version: i64 = row.try_get(0).map_err(|error| {
+                map_tokio_error(error)
+                    .context_message(&format!("phase={phase} table={SCHEMA_MIGRATIONS_TABLE}"))
+            })?;
+            let name: String = row.try_get(1).map_err(|error| {
+                map_tokio_error(error)
+                    .context_message(&format!("phase={phase} table={SCHEMA_MIGRATIONS_TABLE}"))
+            })?;
+            let checksum: String = row.try_get(2).map_err(|error| {
+                map_tokio_error(error)
+                    .context_message(&format!("phase={phase} table={SCHEMA_MIGRATIONS_TABLE}"))
+            })?;
             applied.push(AppliedMigration {
                 version,
                 name,
@@ -248,6 +261,12 @@ impl Migrator {
             });
         }
         Ok(applied)
+    }
+
+    /// 读取已应用行（不持锁；apply 路径的锁内重读由内部完成）。
+    pub async fn list_applied(&self) -> PostgresResult<Vec<AppliedMigration>> {
+        self.ensure_table().await?;
+        self.query_applied_rows("verify_history_table_query").await
     }
 
     /// 计算状态（不持锁）。
@@ -259,7 +278,22 @@ impl Migrator {
     /// 默认启动路径：校验 checksum 与未知版本；**不**执行 pending DDL。
     pub async fn verify(&self) -> PostgresResult<MigrationStatus> {
         let status = self.status().await?;
-        ensure_apply_allowed(&status)?;
+        ensure_apply_allowed_with_plan(&status, &self.migrations)?;
+        Ok(status)
+    }
+
+    /// 只读启动校验：不创建历史表、不执行任何 DDL，校验已应用迁移的 checksum 与未知版本。
+    ///
+    /// 适用于只读副本或无 `CREATE TABLE` 权限的运行时账号。若历史表尚未存在
+    /// （[`PostgresError::Missing`]），按尚无已应用迁移处理（计划迁移全部计入 `pending`）。
+    pub async fn verify_read_only(&self) -> PostgresResult<MigrationStatus> {
+        let applied = match self.query_applied_rows("verify_read_only_query").await {
+            Ok(rows) => rows,
+            Err(PostgresError::Missing(_)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let status = MigrationStatus::compute(applied, &self.migrations);
+        ensure_apply_allowed_with_plan(&status, &self.migrations)?;
         Ok(status)
     }
 
@@ -277,7 +311,7 @@ impl Migrator {
 
         let pre_status =
             MigrationStatus::compute(applied_map.values().cloned().collect(), &self.migrations);
-        ensure_apply_allowed(&pre_status)?;
+        ensure_apply_allowed_with_plan(&pre_status, &self.migrations)?;
 
         let mut applied_now = Vec::new();
         for migration in &self.migrations {
@@ -307,17 +341,64 @@ impl Migrator {
     }
 }
 
-fn ensure_apply_allowed(status: &MigrationStatus) -> PostgresResult<()> {
+fn format_mismatch_details(
+    mismatches: &[ChecksumMismatch],
+    applied: &[AppliedMigration],
+    plan: &[Migration],
+) -> String {
+    mismatches
+        .iter()
+        .map(|mm| {
+            let name = plan
+                .iter()
+                .find(|m| m.version == mm.version)
+                .map(|m| m.name.as_str())
+                .or_else(|| {
+                    applied
+                        .iter()
+                        .find(|a| a.version == mm.version)
+                        .map(|a| a.name.as_str())
+                })
+                .unwrap_or("unknown");
+            format!(
+                "v{} ({name}) expected={} actual={}",
+                mm.version, mm.expected, mm.actual
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn format_unknown_details(unknown: &[i64], applied: &[AppliedMigration]) -> String {
+    unknown
+        .iter()
+        .map(|version| {
+            let name = applied
+                .iter()
+                .find(|a| a.version == *version)
+                .map(|a| a.name.as_str())
+                .unwrap_or("unknown");
+            format!("v{version} ({name})")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn ensure_apply_allowed_with_plan(
+    status: &MigrationStatus,
+    plan: &[Migration],
+) -> PostgresResult<()> {
     if !status.mismatches.is_empty() {
         return Err(PostgresError::Conflict(format!(
-            "migration checksum 不一致: {} 条",
-            status.mismatches.len()
+            "phase=checksum_mismatch migration checksum 不一致（{} 条）: {}",
+            status.mismatches.len(),
+            format_mismatch_details(&status.mismatches, &status.applied, plan)
         )));
     }
     if !status.unknown_applied.is_empty() {
         return Err(PostgresError::Conflict(format!(
-            "库中存在计划外 migration 版本: {:?}",
-            status.unknown_applied
+            "phase=schema_drift 库中存在计划外 migration 版本: {}",
+            format_unknown_details(&status.unknown_applied, &status.applied)
         )));
     }
     Ok(())
@@ -345,8 +426,8 @@ fn decide_locked_apply(
                 Ok(LockedApplyAction::Skip)
             } else {
                 Err(PostgresError::Conflict(format!(
-                    "migration checksum 不一致: version={} expected={} actual={}",
-                    migration.version, expected, row.checksum
+                    "phase=checksum_mismatch migration v{} ({}) checksum 不一致: expected={} actual={}",
+                    migration.version, migration.name, expected, row.checksum
                 )))
             }
         }
@@ -363,18 +444,33 @@ fn non_transactional_ddl_reason(sql: &str) -> Option<&'static str> {
 
 /// 单条 pending：事务内 `pg_advisory_xact_lock` → 重读版本 → DDL + 历史 → commit。
 async fn apply_one_migration(pool: &PostgresPool, migration: &Migration) -> PostgresResult<bool> {
-    let conn = pool.acquire().await?;
-    let mut tx = conn.begin().await?;
+    let conn = pool.acquire().await.map_err(|error| {
+        error.context_message(&format!(
+            "phase=apply_acquire version={} name={}",
+            migration.version, migration.name
+        ))
+    })?;
+    let mut tx = conn.begin().await.map_err(|error| {
+        error.context_message(&format!(
+            "phase=apply_begin version={} name={}",
+            migration.version, migration.name
+        ))
+    })?;
     match apply_one_under_xact_lock(&mut tx, migration).await {
         Ok(newly_applied) => {
-            tx.commit().await?;
+            tx.commit().await.map_err(|error| {
+                error.context_message(&format!(
+                    "phase=apply_commit version={} name={}",
+                    migration.version, migration.name
+                ))
+            })?;
             Ok(newly_applied)
         }
         Err(apply_error) => match tx.rollback().await {
             Ok(()) => Err(apply_error),
             Err(rollback_error) => Err(apply_error.context_message(&format!(
-                "migration v{} 失败且 ROLLBACK 也失败: {rollback_error}",
-                migration.version
+                "phase=apply_rollback version={} name={} ROLLBACK 也失败: {rollback_error}",
+                migration.version, migration.name
             ))),
         },
     }
@@ -388,9 +484,22 @@ async fn apply_one_under_xact_lock(
         ADVISORY_XACT_LOCK_SQL,
         &[&MIGRATION_LOCK_KEY1, &MIGRATION_LOCK_KEY2],
     )
-    .await?;
+    .await
+    .map_err(|error| {
+        error.context_message(&format!(
+            "phase=apply_advisory_lock version={} name={}",
+            migration.version, migration.name
+        ))
+    })?;
 
-    let existing = load_applied_version(tx, migration.version).await?;
+    let existing = load_applied_version(tx, migration.version)
+        .await
+        .map_err(|error| {
+            error.context_message(&format!(
+                "phase=apply_check_version version={} name={}",
+                migration.version, migration.name
+            ))
+        })?;
     match decide_locked_apply(migration, existing.as_ref())? {
         LockedApplyAction::Skip => Ok(false),
         LockedApplyAction::Apply => {
@@ -430,15 +539,16 @@ async fn apply_migration_in_tx(
 ) -> PostgresResult<()> {
     if let Some(reason) = non_transactional_ddl_reason(&migration.sql) {
         return Err(PostgresError::Unsupported(format!(
-            "migration v{} 含不可事务化 DDL（{reason}）；请拆分或由运维显式执行",
-            migration.version
+            "phase=apply_ddl migration v{} ({}) 含不可事务化 DDL（{reason}）；请拆分或由运维显式执行",
+            migration.version, migration.name
         )));
     }
 
     if let Err(ddl_error) = tx.batch_execute(&migration.sql).await {
-        return Err(
-            ddl_error.context_message(&format!("migration v{} DDL 执行失败", migration.version))
-        );
+        return Err(ddl_error.context_message(&format!(
+            "phase=apply_ddl version={} name={}",
+            migration.version, migration.name
+        )));
     }
 
     let checksum = migration.checksum();
@@ -446,7 +556,13 @@ async fn apply_migration_in_tx(
         "INSERT INTO {SCHEMA_MIGRATIONS_TABLE} (version, name, checksum) VALUES ($1, $2, $3)"
     );
     tx.execute(&insert, &[&migration.version, &migration.name, &checksum])
-        .await?;
+        .await
+        .map_err(|error| {
+            error.context_message(&format!(
+                "phase=apply_record_history version={} name={} table={SCHEMA_MIGRATIONS_TABLE}",
+                migration.version, migration.name
+            ))
+        })?;
     Ok(())
 }
 
@@ -455,10 +571,24 @@ pub fn ensure_boot_ok(status: &MigrationStatus) -> PostgresResult<()> {
     if status.is_boot_ok() {
         Ok(())
     } else {
+        let mut reasons = Vec::new();
+        if !status.mismatches.is_empty() {
+            reasons.push(format!(
+                "phase=checksum_mismatch mismatches={} [{}]",
+                status.mismatches.len(),
+                format_mismatch_details(&status.mismatches, &status.applied, &[])
+            ));
+        }
+        if !status.unknown_applied.is_empty() {
+            reasons.push(format!(
+                "phase=schema_drift unknown={:?} [{}]",
+                status.unknown_applied,
+                format_unknown_details(&status.unknown_applied, &status.applied)
+            ));
+        }
         Err(PostgresError::Conflict(format!(
-            "migration 启动校验失败: mismatches={}, unknown={:?}",
-            status.mismatches.len(),
-            status.unknown_applied
+            "migration 启动校验失败: {}",
+            reasons.join("; ")
         )))
     }
 }
@@ -572,6 +702,112 @@ mod tests {
         };
         let error = decide_locked_apply(&migration, Some(&stale)).expect_err("mismatch");
         assert!(matches!(error, PostgresError::Conflict(_)));
+        let msg = error.to_string();
+        assert!(msg.contains("phase=checksum_mismatch"));
+        assert!(msg.contains("v1"));
+        assert!(msg.contains("(a)"));
+        assert!(msg.contains(&migration.checksum()));
+        assert!(msg.contains("deadbeef"));
+    }
+
+    #[test]
+    fn error_context_includes_phase_version_and_name() {
+        let plan = vec![
+            Migration::new(1, "init_users", "CREATE TABLE users (id int);").expect("迁移"),
+            Migration::new(2, "add_orders", "CREATE TABLE orders (id int);").expect("迁移"),
+        ];
+        let applied = vec![
+            AppliedMigration {
+                version: 1,
+                name: "init_users".into(),
+                checksum: "bad_checksum".into(),
+            },
+            AppliedMigration {
+                version: 77,
+                name: "manual_hotfix".into(),
+                checksum: "cafebabe".into(),
+            },
+        ];
+        let status = MigrationStatus::compute(applied, &plan);
+        let err = ensure_apply_allowed_with_plan(&status, &plan).expect_err("checksum 不一致");
+        let msg = err.to_string();
+        assert!(msg.contains("phase=checksum_mismatch"), "{msg}");
+        assert!(msg.contains("v1 (init_users)"), "{msg}");
+        assert!(msg.contains(&plan[0].checksum()), "{msg}");
+        assert!(msg.contains("bad_checksum"), "{msg}");
+
+        // 仅存在未知版本时，错误包含 phase=schema_drift、版本与名称。
+        let drift_only = MigrationStatus::compute(
+            vec![
+                AppliedMigration {
+                    version: 1,
+                    name: "init_users".into(),
+                    checksum: plan[0].checksum(),
+                },
+                AppliedMigration {
+                    version: 77,
+                    name: "manual_hotfix".into(),
+                    checksum: "cafebabe".into(),
+                },
+            ],
+            &plan,
+        );
+        let drift_err =
+            ensure_apply_allowed_with_plan(&drift_only, &plan).expect_err("未知版本必须失败");
+        let drift_msg = drift_err.to_string();
+        assert!(drift_msg.contains("phase=schema_drift"), "{drift_msg}");
+        assert!(drift_msg.contains("v77 (manual_hotfix)"), "{drift_msg}");
+
+        let boot_err = ensure_boot_ok(&status).expect_err("boot_ok 拒绝");
+        let boot_msg = boot_err.to_string();
+        assert!(boot_msg.contains("phase=checksum_mismatch"), "{boot_msg}");
+        assert!(boot_msg.contains("phase=schema_drift"), "{boot_msg}");
+        assert!(boot_msg.contains("v1 (init_users)"), "{boot_msg}");
+        assert!(boot_msg.contains("v77 (manual_hotfix)"), "{boot_msg}");
+    }
+
+    #[tokio::test]
+    async fn verify_and_verify_read_only_report_distinct_phases_when_closed() {
+        let pool = PostgresPool::new(crate::PostgresConfig::default()).expect("建池");
+        pool.close();
+        let migrator = Migrator::new(
+            pool,
+            vec![Migration::new(1, "init_users", "CREATE TABLE users (id int);").expect("迁移")],
+        )
+        .expect("构造 migrator");
+
+        let verify_err = migrator.verify().await.expect_err("关池 verify 必须失败");
+        assert!(
+            verify_err
+                .to_string()
+                .contains("phase=verify_history_table_create"),
+            "{verify_err}"
+        );
+        assert!(
+            verify_err.to_string().contains(SCHEMA_MIGRATIONS_TABLE),
+            "{verify_err}"
+        );
+
+        let ro_err = migrator
+            .verify_read_only()
+            .await
+            .expect_err("关池 verify_read_only 必须失败");
+        assert!(
+            ro_err.to_string().contains("phase=verify_read_only_query"),
+            "{ro_err}"
+        );
+        assert!(
+            ro_err.to_string().contains(SCHEMA_MIGRATIONS_TABLE),
+            "{ro_err}"
+        );
+
+        let apply_err = migrator.apply().await.expect_err("关池 apply 必须失败");
+        assert!(
+            apply_err
+                .to_string()
+                .contains("phase=verify_history_table_create"),
+            "{apply_err}"
+        );
     }
 
     #[test]
