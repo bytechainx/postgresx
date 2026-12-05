@@ -86,3 +86,117 @@ impl PostgresConfig {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn validates_sslmode_against_local_and_remote_hosts() {
+        for local in [
+            "127.0.0.1",
+            "localhost",
+            "::1",
+            "[::1]",
+            "/var/run/postgresql",
+        ] {
+            for mode in [SslMode::Disable, SslMode::Prefer, SslMode::Require] {
+                let cfg = PostgresConfig {
+                    host: local.to_string(),
+                    sslmode: mode,
+                    ..PostgresConfig::default()
+                };
+                assert!(cfg.validate().is_ok(), "本机地址 {local} 应允许 {mode:?}");
+            }
+        }
+
+        for remote in ["db.internal", "10.0.0.12", "prod.db.example.com"] {
+            for mode in [SslMode::Disable, SslMode::Prefer] {
+                let cfg = PostgresConfig {
+                    host: remote.to_string(),
+                    sslmode: mode,
+                    ..PostgresConfig::default()
+                };
+                let err = cfg.validate().expect_err("远程非 require 必须拒绝");
+                assert!(matches!(err, PostgresError::Config(_)));
+                assert!(err.to_string().contains("sslmode=require"), "{err}");
+            }
+            let cfg = PostgresConfig {
+                host: remote.to_string(),
+                sslmode: SslMode::Require,
+                ..PostgresConfig::default()
+            };
+            assert!(cfg.validate().is_ok());
+        }
+    }
+
+    #[test]
+    fn validates_required_fields_limits_and_tls_paths() {
+        let empty_host = PostgresConfig {
+            host: "   ".into(),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(
+            empty_host.validate(),
+            Err(PostgresError::Config(_))
+        ));
+
+        let empty_db = PostgresConfig {
+            database: String::new(),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(empty_db.validate(), Err(PostgresError::Config(_))));
+
+        let empty_user = PostgresConfig {
+            user: "\t".into(),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(
+            empty_user.validate(),
+            Err(PostgresError::Config(_))
+        ));
+
+        let zero_connect = PostgresConfig {
+            connect_timeout: Some(Duration::ZERO),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(
+            zero_connect.validate(),
+            Err(PostgresError::Config(_))
+        ));
+
+        let zero_acquire = PostgresConfig {
+            acquire_timeout: Duration::ZERO,
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(
+            zero_acquire.validate(),
+            Err(PostgresError::Config(_))
+        ));
+
+        let empty_ca = PostgresConfig {
+            tls_ca_file: Some(PathBuf::new()),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(empty_ca.validate(), Err(PostgresError::Config(_))));
+
+        let empty_sni = PostgresConfig {
+            tls_server_name: Some("  ".into()),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(
+            empty_sni.validate(),
+            Err(PostgresError::Config(_))
+        ));
+
+        let paired = PostgresConfig {
+            tls_client_cert: Some(PathBuf::from("/tmp/client.crt")),
+            tls_client_key: Some(PathBuf::new()),
+            ..PostgresConfig::default()
+        };
+        assert!(matches!(paired.validate(), Err(PostgresError::Config(_))));
+    }
+}
