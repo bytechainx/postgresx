@@ -40,13 +40,17 @@ const _: () = assert!(
 /// 确保 rustls 进程级默认 crypto provider（ring）已安装。
 fn ensure_crypto_provider() {
     static INIT: OnceLock<()> = OnceLock::new();
-    let _ = INIT.get_or_init(|| {
+    INIT.get_or_init(|| {
         // 已安装时忽略错误（多个适配器共存属正常）。
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
 
 /// 构建带 webpki 公共根与系统信任库的 rustls [`ClientConfig`]。
+///
+/// # Errors
+///
+/// TLS 客户端配置构造失败时返回 [`PostgresError::Config`]。
 pub fn build_client_config() -> PostgresResult<ClientConfig> {
     build_client_config_with_options(None, None, None)
 }
@@ -54,6 +58,10 @@ pub fn build_client_config() -> PostgresResult<ClientConfig> {
 /// 构建 rustls [`ClientConfig`]：webpki + 系统根 + 可选额外 PEM CA。
 ///
 /// `extra_ca_pem` 可含一张或多张 PEM 证书；文件上限 1 MiB，解析失败 fail-closed。
+///
+/// # Errors
+///
+/// 额外 CA 文件无法读取、超过大小上限或 PEM 解析失败时返回 [`PostgresError::Config`]。
 pub fn build_client_config_with_ca(extra_ca_pem: Option<&Path>) -> PostgresResult<ClientConfig> {
     build_client_config_with_options(extra_ca_pem, None, None)
 }
@@ -63,14 +71,17 @@ pub fn build_client_config_with_ca(extra_ca_pem: Option<&Path>) -> PostgresResul
 /// - `client_cert` 与 `client_key` 必须同时提供或同时缺省；
 /// - 私钥支持 PKCS#8 / RSA / EC PEM，解析失败 fail-closed；
 /// - 无跳过服务端校验的旁路。
+///
+/// # Errors
+///
+/// CA/客户端证书/私钥缺失、未成对提供、PEM 解析失败或与 rustls 不兼容时返回 [`PostgresError::Config`]。
 pub fn build_client_config_with_options(
     extra_ca_pem: Option<&Path>,
     client_cert: Option<&Path>,
     client_key: Option<&Path>,
 ) -> PostgresResult<ClientConfig> {
     ensure_crypto_provider();
-    let mut roots =
-        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut roots: rustls::RootCertStore = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
     add_native_roots(&mut roots);
     if let Some(path) = extra_ca_pem {
         load_extra_ca_pem(path, &mut roots)?;
@@ -174,11 +185,19 @@ pub struct MakeRustlsConnect {
 
 impl MakeRustlsConnect {
     /// 使用 webpki 公共根与系统信任库构建连接器。
+    ///
+    /// # Errors
+    ///
+    /// 构建底层 rustls [`ClientConfig`] 失败时返回 [`PostgresError::Config`]。
     pub fn with_webpki_roots() -> PostgresResult<Self> {
         Ok(Self::from_config(build_client_config()?))
     }
 
     /// webpki + 系统根 + 可选额外 PEM CA。
+    ///
+    /// # Errors
+    ///
+    /// 额外 CA 文件读取或解析失败时返回 [`PostgresError::Config`]。
     pub fn with_webpki_and_ca(extra_ca_pem: Option<&Path>) -> PostgresResult<Self> {
         Ok(Self::from_config(build_client_config_with_ca(
             extra_ca_pem,
@@ -186,6 +205,10 @@ impl MakeRustlsConnect {
     }
 
     /// webpki + 系统根 + 可选 CA + 可选 mTLS 客户端身份。
+    ///
+    /// # Errors
+    ///
+    /// CA 或 mTLS 证书/私钥配置非法或加载失败时返回 [`PostgresError::Config`]。
     pub fn with_options(
         extra_ca_pem: Option<&Path>,
         client_cert: Option<&Path>,
@@ -199,6 +222,10 @@ impl MakeRustlsConnect {
     }
 
     /// 从 CA 文件路径构建（便捷封装）。
+    ///
+    /// # Errors
+    ///
+    /// CA 文件读取或 PEM 解析失败时返回 [`PostgresError::Config`]。
     pub fn with_ca_file(path: impl AsRef<Path>) -> PostgresResult<Self> {
         Self::with_webpki_and_ca(Some(path.as_ref()))
     }
@@ -213,6 +240,10 @@ impl MakeRustlsConnect {
     }
 
     /// 为指定域名构造一次 [`RustlsConnect`]（SNI / 证书校验名）。
+    ///
+    /// # Errors
+    ///
+    /// `domain` 不是合法的 TLS SNI 域名或 IP 时返回 [`PostgresError::Config`]。
     pub fn for_domain(&self, domain: &str) -> PostgresResult<RustlsConnect> {
         let server_name = ServerName::try_from(domain.to_owned())
             .map_err(|_| PostgresError::Config(format!("非法 TLS 域名（SNI）: {domain}")))?;
@@ -282,6 +313,12 @@ where
 /// rustls 包装流（实现 tokio-postgres [`TlsStream`]）。
 pub struct RustlsStream<S> {
     inner: tokio_rustls::client::TlsStream<S>,
+}
+
+impl<S> std::fmt::Debug for RustlsStream<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RustlsStream").finish_non_exhaustive()
+    }
 }
 
 impl<S> AsyncRead for RustlsStream<S>

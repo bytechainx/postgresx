@@ -2,15 +2,16 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! SDD 规格对照（特性 002）：把 `docs/标准.md` 的章节条款转成可执行断言。
-//!
-//! // SPEC-MAP: S-1 | 1. 定位 | assert_positioning
-//! // SPEC-MAP: S-2 | 2. 字段治理 | assert_field_governance
-//! // SPEC-MAP: S-3 | 3. 安全约定 | assert_security_conventions
-//! // SPEC-MAP: S-4 | 4. 迁移与失败处理 | assert_migration_failure_handling
-//! // SPEC-MAP: S-5 | 5. 验收 | assert_acceptance
+
+// SPEC-MAP: S-1 | 1. 定位 | assert_positioning
+// SPEC-MAP: S-2 | 2. 字段治理 | assert_field_governance
+// SPEC-MAP: S-3 | 3. 安全约定 | assert_security_conventions
+// SPEC-MAP: S-4 | 4. 迁移与失败处理 | assert_migration_failure_handling
+// SPEC-MAP: S-5 | 5. 验收 | assert_acceptance
 
 use std::time::Duration;
 
@@ -94,7 +95,10 @@ async fn assert_security_conventions() {
     let mut config = PostgresConfig::default();
     config.port = 1;
     let pool = PostgresPool::new(config).expect("离线建池");
-    assert!(pool.execute_batch(&[]).await.expect("空写批次").is_empty());
+    assert_eq!(
+        pool.execute_batch(&[]).await.expect("空写批次"),
+        Vec::<u64>::new()
+    );
     assert!(pool.query_batch(&[]).await.expect("空读批次").is_empty());
 
     let statements = [

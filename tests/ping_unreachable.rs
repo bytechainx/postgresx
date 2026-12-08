@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! 不可达地址：`ping` / `health_check` / `connect` 必须返回 `Err` 而非 panic 或挂起。
 
@@ -42,7 +43,7 @@ async fn ping_unreachable_address_returns_error() {
             );
         }
         Ok(Ok(())) => panic!("不可达地址不应 ping 成功"),
-        Err(_) => panic!("ping 必须受内部截止时间约束"),
+        Err(elapsed) => panic!("ping 必须受内部截止时间约束: {elapsed}"),
     }
 }
 
@@ -53,7 +54,7 @@ async fn health_check_unreachable_address_returns_error() {
     match outcome {
         Ok(Err(error)) => assert!(error.is_retryable(), "健康检查失败应可重试: {error}"),
         Ok(Ok(health)) => panic!("不可达地址不应返回健康结果: {health:?}"),
-        Err(_) => panic!("health_check 必须受内部截止时间约束"),
+        Err(elapsed) => panic!("health_check 必须受内部截止时间约束: {elapsed}"),
     }
 }
 
@@ -67,7 +68,7 @@ async fn connect_unreachable_address_returns_error() {
     match outcome {
         Ok(Err(error)) => assert!(error.is_retryable(), "connect 失败应可重试: {error}"),
         Ok(Ok(_)) => panic!("不可达地址不应连接成功"),
-        Err(_) => panic!("connect 必须受内部截止时间约束"),
+        Err(elapsed) => panic!("connect 必须受内部截止时间约束: {elapsed}"),
     }
 }
 
@@ -82,7 +83,7 @@ async fn execute_on_unreachable_pool_returns_error() {
     match outcome {
         Ok(Err(error)) => assert!(error.is_retryable(), "查询失败应可重试: {error}"),
         Ok(Ok(row)) => panic!("不可达地址不应返回行: {row:?}"),
-        Err(_) => panic!("query_one 必须受内部截止时间约束"),
+        Err(elapsed) => panic!("query_one 必须受内部截止时间约束: {elapsed}"),
     }
 }
 
@@ -90,11 +91,10 @@ async fn execute_on_unreachable_pool_returns_error() {
 async fn batch_operations_on_unreachable_pool_respect_pre_io_contract() {
     let pool = PostgresPool::new(unreachable_config()).expect("建池不联网");
 
-    assert!(pool
-        .execute_batch(&[])
-        .await
-        .expect("空批次应为 no-op")
-        .is_empty());
+    assert_eq!(
+        pool.execute_batch(&[]).await.expect("空批次应为 no-op"),
+        Vec::<u64>::new()
+    );
     assert!(pool
         .query_batch(&[])
         .await

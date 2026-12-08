@@ -9,7 +9,8 @@
 //! - [`Migrator::apply`] 必须显式调用才会执行 pending 迁移；
 //! - 已应用版本不会被修改或重放。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use sha2::{Digest, Sha256};
 
@@ -28,7 +29,7 @@ pub const MIGRATION_LOCK_KEY2: i32 = 0x6967_7261; // 'igra'
 /// 事务级 advisory lock SQL（commit/rollback 自动释放）。
 const ADVISORY_XACT_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock($1, $2)";
 
-/// PostgreSQL 无法在事务块内执行的 DDL/DML 模式（保守拒绝，不假装原子）。
+/// `PostgreSQL` 无法在事务块内执行的 DDL/DML 模式（保守拒绝，不假装原子）。
 const NON_TRANSACTIONAL_DDL: &[(&str, &str)] = &[
     ("CREATE INDEX CONCURRENTLY", "CREATE INDEX CONCURRENTLY"),
     ("DROP INDEX CONCURRENTLY", "DROP INDEX CONCURRENTLY"),
@@ -55,6 +56,10 @@ pub struct Migration {
 
 impl Migration {
     /// 构造并做基础校验。
+    ///
+    /// # Errors
+    ///
+    /// `version <= 0`、`name`/`sql` 为空或 `name` 超过 256 字节时返回 [`PostgresError::Config`]。
     pub fn new(
         version: i64,
         name: impl Into<String>,
@@ -85,7 +90,11 @@ impl Migration {
     #[must_use]
     pub fn checksum(&self) -> String {
         let digest = Sha256::digest(self.sql.as_bytes());
-        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+        let mut hex = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            let _ = write!(&mut hex, "{byte:02x}");
+        }
+        hex
     }
 }
 
@@ -194,12 +203,16 @@ pub struct Migrator {
 
 impl Migrator {
     /// 构造执行器：`migrations` 按 version 排序，重复 version 直接拒绝。
+    ///
+    /// # Errors
+    ///
+    /// `migrations` 中存在重复版本号时返回 [`PostgresError::Config`]。
     pub fn new(pool: PostgresPool, migrations: Vec<Migration>) -> PostgresResult<Self> {
         let mut migrations = migrations;
         migrations.sort_by_key(|migration| migration.version);
-        let mut seen = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         for migration in &migrations {
-            if seen.insert(migration.version, ()).is_some() {
+            if !seen.insert(migration.version) {
                 return Err(PostgresError::Config(format!(
                     "重复的 migration version: {}",
                     migration.version
@@ -216,6 +229,10 @@ impl Migrator {
     }
 
     /// 确保历史表存在。
+    ///
+    /// # Errors
+    ///
+    /// 建表 DDL 执行失败或连接池不可用时返回对应 [`PostgresError`]。
     pub async fn ensure_table(&self) -> PostgresResult<()> {
         let sql = format!(
             "CREATE TABLE IF NOT EXISTS {SCHEMA_MIGRATIONS_TABLE} (\
@@ -264,18 +281,30 @@ impl Migrator {
     }
 
     /// 读取已应用行（不持锁；apply 路径的锁内重读由内部完成）。
+    ///
+    /// # Errors
+    ///
+    /// 确保历史表存在或查询历史行失败时返回对应 [`PostgresError`]。
     pub async fn list_applied(&self) -> PostgresResult<Vec<AppliedMigration>> {
         self.ensure_table().await?;
         self.query_applied_rows("verify_history_table_query").await
     }
 
     /// 计算状态（不持锁）。
+    ///
+    /// # Errors
+    ///
+    /// 读取已应用迁移记录失败时返回对应 [`PostgresError`]。
     pub async fn status(&self) -> PostgresResult<MigrationStatus> {
         let applied = self.list_applied().await?;
         Ok(MigrationStatus::compute(applied, &self.migrations))
     }
 
     /// 默认启动路径：校验 checksum 与未知版本；**不**执行 pending DDL。
+    ///
+    /// # Errors
+    ///
+    /// 数据库查询失败，或存在 checksum 不一致 / 未知已应用版本时返回 [`PostgresError`]。
     pub async fn verify(&self) -> PostgresResult<MigrationStatus> {
         let status = self.status().await?;
         ensure_apply_allowed_with_plan(&status, &self.migrations)?;
@@ -286,6 +315,10 @@ impl Migrator {
     ///
     /// 适用于只读副本或无 `CREATE TABLE` 权限的运行时账号。若历史表尚未存在
     /// （[`PostgresError::Missing`]），按尚无已应用迁移处理（计划迁移全部计入 `pending`）。
+    ///
+    /// # Errors
+    ///
+    /// 数据库查询失败（不含表不存在），或存在 checksum 不一致 / 未知已应用版本时返回 [`PostgresError`]。
     pub async fn verify_read_only(&self) -> PostgresResult<MigrationStatus> {
         let applied = match self.query_applied_rows("verify_read_only_query").await {
             Ok(rows) => rows,
@@ -302,6 +335,10 @@ impl Migrator {
     /// 先 [`Self::verify`] fail-closed；每条 pending 在 [`PgTransaction`] 内取得
     /// `pg_advisory_xact_lock`，锁内重读该版本：已存在且 checksum 一致则跳过，
     /// 否则执行 DDL 与历史写入。锁随 commit / rollback 自动释放。
+    ///
+    /// # Errors
+    ///
+    /// 前置校验失败、含不可事务化 DDL 或任一迁移事务执行/提交失败时返回对应 [`PostgresError`]。
     pub async fn apply(&self) -> PostgresResult<MigrationReport> {
         self.verify().await?;
 
@@ -376,8 +413,7 @@ fn format_unknown_details(unknown: &[i64], applied: &[AppliedMigration]) -> Stri
             let name = applied
                 .iter()
                 .find(|a| a.version == *version)
-                .map(|a| a.name.as_str())
-                .unwrap_or("unknown");
+                .map_or("unknown", |a| a.name.as_str());
             format!("v{version} ({name})")
         })
         .collect::<Vec<_>>()
@@ -567,6 +603,10 @@ async fn apply_migration_in_tx(
 }
 
 /// 将 [`MigrationStatus::is_boot_ok`] 失败映射为错误（与 [`Migrator::verify`] 同一判定）。
+///
+/// # Errors
+///
+/// 存在 checksum 不一致或未知已应用版本时返回 [`PostgresError::Conflict`]。
 pub fn ensure_boot_ok(status: &MigrationStatus) -> PostgresResult<()> {
     if status.is_boot_ok() {
         Ok(())

@@ -92,7 +92,7 @@ impl PgRetryConfig {
         let mut delay = if self.multiplier <= 1.0 {
             self.initial_delay
         } else {
-            let factor = self.multiplier.powi(exponent.min(32) as i32);
+            let factor = self.multiplier.powi(exponent.min(32).cast_signed());
             self.initial_delay.mul_f64(factor)
         };
         if delay > self.max_delay {
@@ -100,7 +100,7 @@ impl PgRetryConfig {
         }
         if self.jitter && !delay.is_zero() {
             // 0.75 ~ 1.25 倍：抖动幅度 ±25%
-            let factor = 750 + (jitter_seed() % 501) as u32;
+            let factor = 750 + u32::try_from(jitter_seed() % 501).unwrap_or(0);
             delay = delay.mul_f64(f64::from(factor) / 1000.0);
         }
         delay
@@ -122,7 +122,9 @@ fn jitter_seed() -> u64 {
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
+        });
     let mut state = nanos ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     state ^= state << 13;
     state ^= state >> 7;
@@ -141,20 +143,28 @@ enum RetryPlan {
     DeadlineExceeded,
 }
 
+/// 退避等待策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DelayPolicy {
+    /// 按配置退避等待。
+    Honor,
+    /// 不等待退避，立即重试。
+    Skip,
+}
+
 fn plan_next(
     config: &PgRetryConfig,
     error: &PostgresError,
     attempt: u32,
     elapsed: Duration,
-    honor_delay: bool,
+    delay_policy: DelayPolicy,
 ) -> RetryPlan {
     if !error.is_retryable() || attempt >= config.max_attempts {
         return RetryPlan::Stop;
     }
-    let delay = if honor_delay {
-        config.delay_for_attempt(attempt)
-    } else {
-        Duration::ZERO
+    let delay = match delay_policy {
+        DelayPolicy::Honor => config.delay_for_attempt(attempt),
+        DelayPolicy::Skip => Duration::ZERO,
     };
     if let Some(deadline) = config.deadline {
         if elapsed.saturating_add(delay) >= deadline {
@@ -193,6 +203,10 @@ fn deadline_error(op: &str, attempts: u32, config: &PgRetryConfig) -> PostgresEr
 /// - 非异步工具脚本。
 ///
 /// 若不确定当前上下文是否有异步运行时，优先使用 [`with_retry_async`]。
+///
+/// # Errors
+///
+/// 遇到不可重试错误或重试次数耗尽时返回最后一次 [`PostgresError`]；超出总预算时返回 [`PostgresError::Timeout`]。
 pub fn with_retry_sync<T, F>(config: &PgRetryConfig, op: &str, mut f: F) -> PostgresResult<T>
 where
     F: FnMut() -> PostgresResult<T>,
@@ -205,7 +219,13 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        match plan_next(config, &error, attempt, started.elapsed(), true) {
+        match plan_next(
+            config,
+            &error,
+            attempt,
+            started.elapsed(),
+            DelayPolicy::Honor,
+        ) {
             RetryPlan::Retry(delay) => {
                 tracing::warn!(
                     op,
@@ -225,6 +245,10 @@ where
 }
 
 /// 异步重试，退避使用 `tokio::time::sleep`。
+///
+/// # Errors
+///
+/// 遇到不可重试错误或重试次数耗尽时返回最后一次 [`PostgresError`]；超出总预算时返回 [`PostgresError::Timeout`]。
 pub async fn with_retry_async<T, F, Fut>(
     config: &PgRetryConfig,
     op: &str,
@@ -242,7 +266,13 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        match plan_next(config, &error, attempt, started.elapsed(), true) {
+        match plan_next(
+            config,
+            &error,
+            attempt,
+            started.elapsed(),
+            DelayPolicy::Honor,
+        ) {
             RetryPlan::Retry(delay) => {
                 tracing::warn!(
                     op,
@@ -264,6 +294,10 @@ where
 /// 异步重试，**不等待**退避（立即重试）。
 ///
 /// 适用于幂等且期望快速收敛的场景（如本地连接抖动）；总预算仍然生效。
+///
+/// # Errors
+///
+/// 遇到不可重试错误或重试次数耗尽时返回最后一次 [`PostgresError`]；超出总预算时返回 [`PostgresError::Timeout`]。
 pub async fn with_retry_async_no_wait<T, F, Fut>(
     config: &PgRetryConfig,
     op: &str,
@@ -281,8 +315,14 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        match plan_next(config, &error, attempt, started.elapsed(), false) {
-            RetryPlan::Retry(_) => continue,
+        match plan_next(
+            config,
+            &error,
+            attempt,
+            started.elapsed(),
+            DelayPolicy::Skip,
+        ) {
+            RetryPlan::Retry(_) => {}
             RetryPlan::Stop => return Err(error),
             RetryPlan::DeadlineExceeded => {
                 return Err(deadline_error(op, attempt, config));

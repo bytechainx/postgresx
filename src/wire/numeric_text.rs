@@ -1,4 +1,4 @@
-//! 任意精度十进制文本载体 [`PgNumericText`] 与 PostgreSQL `NUMERIC` 二进制无损编解码。
+//! 任意精度十进制文本载体 [`PgNumericText`] 与 `PostgreSQL` `NUMERIC` 二进制无损编解码。
 
 use std::error::Error;
 use std::fmt;
@@ -16,7 +16,7 @@ use super::PgWireError;
 /// 任意精度十进制文本载体（用于承接 `bea.rs` `NUMERIC(76, 28)` 等超 `i128` 历史列）。
 ///
 /// 始终拒绝 `NaN` / `+Infinity` / `-Infinity` 与非十进制垃圾输入，同时支持
-/// PostgreSQL `Type::NUMERIC` 二进制协议的无损编解码。
+/// `PostgreSQL` `Type::NUMERIC` 二进制协议的无损编解码。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PgNumericText(String);
 
@@ -71,8 +71,7 @@ impl ToSql for PgNumericText {
         _ty: &Type,
         out: &mut BytesMut,
     ) -> Result<IsNull, Box<dyn Error + Sync + Send>> {
-        encode_decimal_text_to_pg_numeric(&self.0, out)
-            .map_err(|err| Box::new(err) as Box<dyn Error + Sync + Send>)?;
+        encode_decimal_text_to_pg_numeric(&self.0, out)?;
         Ok(IsNull::No)
     }
 
@@ -85,8 +84,7 @@ impl ToSql for PgNumericText {
 
 impl<'a> FromSql<'a> for PgNumericText {
     fn from_sql(_ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn Error + Sync + Send>> {
-        let text = decode_pg_numeric_to_text(raw)
-            .map_err(|err| Box::new(err) as Box<dyn Error + Sync + Send>)?;
+        let text = decode_pg_numeric_to_text(raw)?;
         Ok(Self(text))
     }
 
@@ -95,7 +93,7 @@ impl<'a> FromSql<'a> for PgNumericText {
     }
 }
 
-/// 将 PostgreSQL `NUMERIC` 二进制帧解码为任意精度十进制字符串。
+/// 将 `PostgreSQL` `NUMERIC` 二进制帧解码为任意精度十进制字符串。
 fn decode_pg_numeric_to_text(raw: &[u8]) -> Result<String, PgWireError> {
     let parsed = parse_pg_numeric_frame(raw)?;
     if parsed.dscale > PG_MAX_DSCALE {
@@ -187,7 +185,10 @@ fn format_numeric_fraction(
 
     let mut frac = String::with_capacity(dscale + 4);
     if weight < -1 {
-        let leading_zero_groups = (-weight - 1) as usize;
+        let leading_zero_groups =
+            usize::try_from(-weight - 1).map_err(|_| PgWireError::Overflow {
+                detail: "负 weight 转换失败".into(),
+            })?;
         for _ in 0..leading_zero_groups {
             frac.push_str("0000");
         }
@@ -213,7 +214,7 @@ fn format_numeric_fraction(
     Ok(frac)
 }
 
-/// 将已校验的任意精度十进制字符串编码为 PostgreSQL `NUMERIC` 二进制帧。
+/// 将已校验的任意精度十进制字符串编码为 `PostgreSQL` `NUMERIC` 二进制帧。
 fn encode_decimal_text_to_pg_numeric(input: &str, out: &mut BytesMut) -> Result<(), PgWireError> {
     let (is_negative, int_part, frac_part) = parse_decimal_components(input)?;
     let dscale = u16::try_from(frac_part.len()).map_err(|_| PgWireError::Overflow {

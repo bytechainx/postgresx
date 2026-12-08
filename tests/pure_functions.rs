@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! 纯函数行为：SQLSTATE 映射、重试判定、事务状态、迁移 checksum 与状态计算。
 
@@ -193,14 +194,14 @@ fn migration_status_detects_checksum_mismatch_and_unknown_versions() {
     }];
 
     let status = MigrationStatus::compute(synced.clone(), &plan);
-    assert!(status.mismatches.is_empty());
+    assert_eq!(status.mismatches, Vec::new());
     assert_eq!(status.pending, vec![2]);
-    assert!(status.unknown_applied.is_empty());
+    assert_eq!(status.unknown_applied, Vec::<i64>::new());
     assert!(status.is_boot_ok(), "pending 不影响启动");
     assert!(!status.is_clean(), "有 pending 时不是完全同步");
     ensure_boot_ok(&status).expect("启动放行");
 
-    let mut drifted = synced.clone();
+    let mut drifted = synced;
     drifted[0].checksum = "deadbeef".to_string();
     let status = MigrationStatus::compute(drifted, &plan);
     assert_eq!(

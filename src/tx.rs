@@ -168,6 +168,10 @@ impl PgTransaction {
     }
 
     /// 参数化 `EXECUTE`。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active`、操作超时或远端执行失败时返回对应 [`PostgresError`]。
     pub async fn execute(
         &mut self,
         sql: &str,
@@ -199,6 +203,10 @@ impl PgTransaction {
     /// 同一状态机语义：执行前进入 `Failed`，仅在全部
     /// 成功后回到 `Active`；语句级错误释放连接但保持 `Failed`（可 `ROLLBACK`）。
     /// 批内仍处于同一事务内——任一失败时调用方可回滚整批。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active`、批内含空 SQL、执行超时或任一语句失败时返回对应 [`PostgresError`]。
     pub async fn execute_batch(
         &mut self,
         statements: &[PgStatement<'_>],
@@ -233,6 +241,10 @@ impl PgTransaction {
 
     /// 批量参数化查询：同一事务连接上并发下发，返回与输入同序的行集。
     /// 状态机语义与 [`Self::execute_batch`] 相同。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active`、批内含空 SQL、执行超时或任一语句失败时返回对应 [`PostgresError`]。
     pub async fn query_batch(
         &mut self,
         statements: &[PgStatement<'_>],
@@ -263,6 +275,10 @@ impl PgTransaction {
     }
 
     /// 参数化查询（恰好一行）。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active`、操作超时、结果行数不为 1 或远端失败时返回对应 [`PostgresError`]。
     pub async fn query_one(
         &mut self,
         sql: &str,
@@ -291,6 +307,10 @@ impl PgTransaction {
     }
 
     /// 参数化查询（0..N 行）。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active`、操作超时或远端查询失败时返回对应 [`PostgresError`]。
     pub async fn query(
         &mut self,
         sql: &str,
@@ -315,6 +335,10 @@ impl PgTransaction {
     }
 
     /// 参数化查询（可选单行）。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active`、操作超时、结果超过 1 行或远端失败时返回对应 [`PostgresError`]。
     pub async fn query_opt(
         &mut self,
         sql: &str,
@@ -346,6 +370,10 @@ impl PgTransaction {
     ///
     /// `COMMIT` 失败或超时时结果未知，连接一律脱池并返回 [`PostgresError::Connection`] /
     /// [`PostgresError::Timeout`]。
+    ///
+    /// # Errors
+    ///
+    /// 事务非 `Active` 或 `COMMIT` 失败/超时时返回对应 [`PostgresError`]。
     pub async fn commit(mut self) -> PostgresResult<()> {
         self.ensure_active()?;
         let guard = self.take_guard()?;
@@ -370,6 +398,10 @@ impl PgTransaction {
     }
 
     /// 回滚事务。
+    ///
+    /// # Errors
+    ///
+    /// 事务已终结或 `ROLLBACK` 失败/超时时返回对应 [`PostgresError`]。
     pub async fn rollback(mut self) -> PostgresResult<()> {
         self.ensure_rollbackable()?;
         let guard = self.take_guard_after_validation()?;

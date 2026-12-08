@@ -85,6 +85,7 @@ pub const ENV_TLS_CLIENT_KEY: &str = "FOUNDATIONX_POSTGRESX_TLS_CLIENT_KEY";
 /// - [`SslMode::Prefer`]：优先 TLS，协商失败可回落明文（仅允许本机地址）；
 /// - [`SslMode::Require`]：强制 TLS 并校验服务端证书。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[non_exhaustive]
 pub enum SslMode {
     /// 不使用 TLS。
     #[default]
@@ -98,7 +99,11 @@ pub enum SslMode {
 impl SslMode {
     /// 解析 `sslmode` 字符串（大小写不敏感）。
     ///
-    /// 兼容 PostgreSQL 官方别名：`allow` → `prefer`，`verify-ca` / `verify-full` → `require`。
+    /// 兼容 `PostgreSQL` 官方别名：`allow` → `prefer`，`verify-ca` / `verify-full` → `require`。
+    ///
+    /// # Errors
+    ///
+    /// `value` 不在受支持的 `sslmode` 取值及别名范围内时返回 [`PostgresError::Config`]。
     pub fn parse(value: &str) -> PostgresResult<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "disable" | "false" | "0" => Ok(Self::Disable),
@@ -189,6 +194,10 @@ pub struct PostgresConfig {
     tls_client_key: Option<PathBuf>,
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "serde default 回调签名必须与 Option<Duration> 字段类型一致"
+)]
 fn default_connect_timeout() -> Option<Duration> {
     Some(Duration::from_secs(10))
 }
@@ -290,6 +299,10 @@ impl PostgresConfig {
     /// 解析失败时只回传 `toml` 的错误**消息**（`message()`），不带 span 与出错源码行：
     /// `Display` 会把整行配置原文（可能含 `password = "…"`）带进错误消息，违反
     /// 「密码永不进入日志」。
+    ///
+    /// # Errors
+    ///
+    /// TOML 语法或字段类型非法、含未知键（含 `password`）或校验失败时返回 [`PostgresError::Config`]。
     pub fn from_toml(text: &str) -> PostgresResult<Self> {
         let mut config: Self = toml::from_str(text).map_err(|error| {
             PostgresError::Config(format!("TOML 解析失败: {}", error.message()))
@@ -306,6 +319,10 @@ impl PostgresConfig {
     /// 识别 `user:password@host:port/database` 与查询参数 `sslmode`、
     /// `application_name`、`connect_timeout`（秒）；未知参数忽略（向前兼容）。
     /// `user` / `password` / `database` 支持 `%XX` 转义。
+    ///
+    /// # Errors
+    ///
+    /// URL 协议、主机、端口、转义或查询参数非法，或最终配置未通过校验时返回 [`PostgresError::Config`]。
     pub fn from_url(url: &str) -> PostgresResult<Self> {
         let config = parse_url(url)?;
         config.validate()?;
@@ -553,7 +570,7 @@ mod tests {
         assert_eq!(config.host, "::1");
         assert_eq!(config.port, DEFAULT_PORT);
         assert_eq!(config.database, "db");
-        assert!(config.password().is_empty());
+        assert_eq!(config.password(), "");
     }
 
     #[test]

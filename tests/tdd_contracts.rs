@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! TDD 行为契约（特性 002）。
 //!
@@ -11,20 +12,20 @@
 //! 本树观测到绿的用例」；本树绿为常态，变异红在 `/tmp/mut-postgresx` 副本上复现（见 PR 描述）。
 //!
 //! 全部用例离线：失败路径统一使用 `127.0.0.1:1`（必然拒绝连接）与关闭后的池，
-//! 不依赖真实 PostgreSQL 实例。
-//!
-//! // TDD-PROBE: PostgresConfig::from_env | 变异：忽略 FOUNDATIONX_POSTGRESX_URL 基底，只看散字段 | 红=from_env_url_base_priority | 绿=from_env_url_base_priority
-//! // TDD-PROBE: PostgresConfig::from_toml | 变异：放行未知键（去掉 deny_unknown_fields） | 红=from_toml_strict_keys | 绿=from_toml_strict_keys
-//! // TDD-PROBE: PostgresConfig::validate | 变异：去掉「非 loopback 强制 ssl」判定 | 红=validate_remote_requires_ssl | 绿=validate_remote_requires_ssl
-//! // TDD-PROBE: PostgresPool::connect | 变异：connect 忽略 ping 冒烟步骤直接返回 Ok | 红=connect_refused_is_retryable | 绿=connect_refused_is_retryable
-//! // TDD-PROBE: PostgresPool::acquire | 变异：acquire_with 接受零 deadline | 红=acquire_rejects_zero_deadline | 绿=acquire_rejects_zero_deadline
-//! // TDD-PROBE: PostgresPool::execute | 变异：关闭后 ensure_open 不再拒绝 | 红=execute_on_closed_pool_fails | 绿=execute_on_closed_pool_fails
-//! // TDD-PROBE: PostgresPool::query | 变异：query 在未建连时返回空集而非错误 | 红=query_on_closed_pool_fails | 绿=query_on_closed_pool_fails
-//! // TDD-PROBE: PostgresPool::with_transaction | 变异：取连接失败时仍执行闭包 | 红=with_transaction_on_closed_pool_fails | 绿=with_transaction_on_closed_pool_fails
-//! // TDD-PROBE: PostgresPool::ping | 变异：ping 恒返回 Ok | 红=ping_on_closed_pool_fails | 绿=ping_on_closed_pool_fails
-//! // TDD-PROBE: PostgresPool::health_check | 变异：health_check 关闭后仍返回快照 | 红=health_check_on_closed_pool_fails | 绿=health_check_on_closed_pool_fails
-//! // TDD-PROBE: Migrator::verify | 变异：verify 对 checksum mismatch 放行 | 红=migrator_verify_fails_closed_on_mismatch | 绿=migrator_verify_fails_closed_on_mismatch
-//! // TDD-PROBE: PostgresError::is_retryable | 变异：Serialization 不再计入可重试 | 红=error_is_retryable_classification | 绿=error_is_retryable_classification
+//! 不依赖真实 `PostgreSQL` 实例。
+
+// TDD-PROBE: PostgresConfig::from_env | 变异：忽略 FOUNDATIONX_POSTGRESX_URL 基底，只看散字段 | 红=from_env_url_base_priority | 绿=from_env_url_base_priority
+// TDD-PROBE: PostgresConfig::from_toml | 变异：放行未知键（去掉 deny_unknown_fields） | 红=from_toml_strict_keys | 绿=from_toml_strict_keys
+// TDD-PROBE: PostgresConfig::validate | 变异：去掉「非 loopback 强制 ssl」判定 | 红=validate_remote_requires_ssl | 绿=validate_remote_requires_ssl
+// TDD-PROBE: PostgresPool::connect | 变异：connect 忽略 ping 冒烟步骤直接返回 Ok | 红=connect_refused_is_retryable | 绿=connect_refused_is_retryable
+// TDD-PROBE: PostgresPool::acquire | 变异：acquire_with 接受零 deadline | 红=acquire_rejects_zero_deadline | 绿=acquire_rejects_zero_deadline
+// TDD-PROBE: PostgresPool::execute | 变异：关闭后 ensure_open 不再拒绝 | 红=execute_on_closed_pool_fails | 绿=execute_on_closed_pool_fails
+// TDD-PROBE: PostgresPool::query | 变异：query 在未建连时返回空集而非错误 | 红=query_on_closed_pool_fails | 绿=query_on_closed_pool_fails
+// TDD-PROBE: PostgresPool::with_transaction | 变异：取连接失败时仍执行闭包 | 红=with_transaction_on_closed_pool_fails | 绿=with_transaction_on_closed_pool_fails
+// TDD-PROBE: PostgresPool::ping | 变异：ping 恒返回 Ok | 红=ping_on_closed_pool_fails | 绿=ping_on_closed_pool_fails
+// TDD-PROBE: PostgresPool::health_check | 变异：health_check 关闭后仍返回快照 | 红=health_check_on_closed_pool_fails | 绿=health_check_on_closed_pool_fails
+// TDD-PROBE: Migrator::verify | 变异：verify 对 checksum mismatch 放行 | 红=migrator_verify_fails_closed_on_mismatch | 绿=migrator_verify_fails_closed_on_mismatch
+// TDD-PROBE: PostgresError::is_retryable | 变异：Serialization 不再计入可重试 | 红=error_is_retryable_classification | 绿=error_is_retryable_classification
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -52,11 +53,11 @@ struct EnvGuard<'a> {
     _lock: std::sync::MutexGuard<'a, ()>,
 }
 
-impl<'a> EnvGuard<'a> {
+impl EnvGuard<'_> {
     fn new(vars: &[(&str, &str)]) -> Self {
         let lock = ENV_LOCK
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for key in MANAGED_ENV {
             std::env::remove_var(key);
         }

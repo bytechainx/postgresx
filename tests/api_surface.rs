@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! 公共 API 表面：类型存在、`Send + Sync`、关键签名与 re-export 可用。
 
@@ -118,17 +119,16 @@ fn documented_constants_are_stable() {
 #[test]
 fn callback_and_helper_signatures_are_callable() {
     // 纯函数与映射函数作为函数指针可用（签名未被 feature gate 改变）
-    let _kind: fn(&str) -> ErrorKind = error_kind_from_sqlstate;
-    let _kind_err: fn(&str, String) -> PostgresError =
-        |code, message| error_from_sqlstate(code, message);
-    let _host: fn(&str) -> bool = host_is_local;
-    let _boot: fn(&MigrationStatus) -> PostgresResult<()> = ensure_boot_ok;
-    let _pool_map: fn(deadpool_postgres::PoolError) -> PostgresError = map_pool_error;
-    let _tokio_map: fn(tokio_postgres::Error) -> PostgresError = map_tokio_error;
-    let _retry_sync: SyncRetryFn = with_retry_sync;
-    let _config_build: ClientConfigFn = build_client_config;
-    let _config_ca: ClientConfigCaFn = build_client_config_with_ca;
-    let _config_all: ClientConfigAllFn = build_client_config_with_options;
+    let _: fn(&str) -> ErrorKind = error_kind_from_sqlstate;
+    let _: fn(&str, String) -> PostgresError = |code, message| error_from_sqlstate(code, message);
+    let _: fn(&str) -> bool = host_is_local;
+    let _: fn(&MigrationStatus) -> PostgresResult<()> = ensure_boot_ok;
+    let _: fn(deadpool_postgres::PoolError) -> PostgresError = map_pool_error;
+    let _: fn(tokio_postgres::Error) -> PostgresError = map_tokio_error;
+    let _: SyncRetryFn = with_retry_sync;
+    let _: ClientConfigFn = build_client_config;
+    let _: ClientConfigCaFn = build_client_config_with_ca;
+    let _: ClientConfigAllFn = build_client_config_with_options;
 }
 
 #[test]
@@ -168,16 +168,6 @@ fn pool_and_row_reexports_are_usable() {
 
 #[test]
 fn batch_api_surface_is_accessible() {
-    let param = 1_i64;
-    let params: [&(dyn ToSql + Sync); 1] = [&param];
-    let stmt = PgStatement {
-        sql: "SELECT $1",
-        params: &params,
-    };
-    let copied = stmt;
-    assert_eq!(copied.sql, "SELECT $1");
-    assert_eq!(copied.params.len(), 1);
-
     fn pool_exec<'a>(
         pool: &'a PostgresPool,
         stmts: &'a [PgStatement<'a>],
@@ -214,6 +204,16 @@ fn batch_api_surface_is_accessible() {
     ) -> impl std::future::Future<Output = PostgresResult<Vec<Vec<Row>>>> + 'a {
         tx.query_batch(stmts)
     }
+
+    let param = 1_i64;
+    let params: [&(dyn ToSql + Sync); 1] = [&param];
+    let stmt = PgStatement {
+        sql: "SELECT $1",
+        params: &params,
+    };
+    let copied = stmt;
+    assert_eq!(copied.sql, "SELECT $1");
+    assert_eq!(copied.params.len(), 1);
 
     let _ = (
         pool_exec, pool_query, conn_exec, conn_query, tx_exec, tx_query,

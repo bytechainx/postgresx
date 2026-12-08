@@ -2,21 +2,22 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! AIDD 对抗 / 边界用例（特性 002）。
 //!
 //! 候选由 AI 生成，逐条人工复核后仅保留「结论=保留」项；丢弃项登记于 PR 描述。
-//! 全部离线，不依赖真实 PostgreSQL。
-//!
-//! // AIDD: toml_password_key_rejected | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §2 TOML 拒绝凭据且密码永不进入日志 | 结论=保留
-//! // AIDD: url_ipv6_trailing_junk_rejected | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §2 URL 解析 fail-loud | 结论=保留
-//! // AIDD: url_percent_encoding_and_unicode | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §2 四入口等价与转义 | 结论=保留
-//! // AIDD: migration_name_length_boundary | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §4 迁移元数据校验 | 结论=保留
-//! // AIDD: unknown_sqlstate_never_retryable | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §4 未识别 SQLSTATE 不猜测可重试 | 结论=保留
-//! // AIDD: sqlstate_message_with_control_chars | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3 不因不可信输入 panic | 结论=保留
-//! // AIDD: host_whitespace_and_unicode | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3 主机/必填字段校验 | 结论=保留
-//! // AIDD: double_close_is_idempotent | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3 超时/关闭时连接脱池 | 结论=保留
+//! 全部离线，不依赖真实 `PostgreSQL`。
+
+// AIDD: toml_password_key_rejected | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §2 TOML 拒绝凭据且密码永不进入日志 | 结论=保留
+// AIDD: url_ipv6_trailing_junk_rejected | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §2 URL 解析 fail-loud | 结论=保留
+// AIDD: url_percent_encoding_and_unicode | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §2 四入口等价与转义 | 结论=保留
+// AIDD: migration_name_length_boundary | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §4 迁移元数据校验 | 结论=保留
+// AIDD: unknown_sqlstate_never_retryable | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §4 未识别 SQLSTATE 不猜测可重试 | 结论=保留
+// AIDD: sqlstate_message_with_control_chars | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3 不因不可信输入 panic | 结论=保留
+// AIDD: host_whitespace_and_unicode | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3 主机/必填字段校验 | 结论=保留
+// AIDD: double_close_is_idempotent | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3 超时/关闭时连接脱池 | 结论=保留
 
 use std::time::Duration;
 

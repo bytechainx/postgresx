@@ -24,6 +24,10 @@ impl PostgresConfig {
     /// - 若 [`ENV_URL`] 非空，先按 URL 解析作为基底，再逐字段覆盖；
     /// - 否则 [`ENV_HOST`] / [`ENV_DATABASE`] / [`ENV_USER`] 必须显式提供；
     /// - 末尾执行 [`Self::validate`]。
+    ///
+    /// # Errors
+    ///
+    /// 缺少必填环境变量、URL/数值格式非法或最终配置未通过校验时返回 [`PostgresError::Config`]。
     pub fn from_env() -> PostgresResult<Self> {
         let url = env_optional(ENV_URL);
         let mut config = match url.as_deref() {
@@ -70,31 +74,31 @@ impl PostgresConfig {
             config.sslmode = SslMode::parse(&value)?;
         }
         if let Some(value) = env_optional(ENV_PORT) {
-            config.port = parse_env(value, ENV_PORT, |raw| raw.parse::<u16>().ok())?;
+            config.port = parse_env(&value, ENV_PORT, |raw| raw.parse::<u16>().ok())?;
         }
         if let Some(value) = env_optional(ENV_MAX_POOL_SIZE) {
             config.max_pool_size =
-                parse_env(value, ENV_MAX_POOL_SIZE, |raw| raw.parse::<usize>().ok())?;
+                parse_env(&value, ENV_MAX_POOL_SIZE, |raw| raw.parse::<usize>().ok())?;
         }
         if let Some(value) = env_optional(ENV_APPLICATION_NAME) {
             config.application_name = Some(value);
         }
         if let Some(value) = env_optional(ENV_CONNECT_TIMEOUT_MS) {
             config.connect_timeout = Some(Duration::from_millis(parse_env(
-                value,
+                &value,
                 ENV_CONNECT_TIMEOUT_MS,
                 |raw| raw.parse::<u64>().ok(),
             )?));
         }
         if let Some(value) = env_optional(ENV_ACQUIRE_TIMEOUT_MS) {
             config.acquire_timeout =
-                Duration::from_millis(parse_env(value, ENV_ACQUIRE_TIMEOUT_MS, |raw| {
+                Duration::from_millis(parse_env(&value, ENV_ACQUIRE_TIMEOUT_MS, |raw| {
                     raw.parse::<u64>().ok()
                 })?);
         }
         if let Some(value) = env_optional(ENV_OPERATION_TIMEOUT_MS) {
             config.operation_timeout =
-                Duration::from_millis(parse_env(value, ENV_OPERATION_TIMEOUT_MS, |raw| {
+                Duration::from_millis(parse_env(&value, ENV_OPERATION_TIMEOUT_MS, |raw| {
                     raw.parse::<u64>().ok()
                 })?);
         }
@@ -120,10 +124,10 @@ pub(super) fn env_optional(key: &str) -> Option<String> {
     env::var(key).ok().filter(|value| !value.trim().is_empty())
 }
 
-fn parse_env<T, F>(value: String, key: &str, parse: F) -> PostgresResult<T>
+fn parse_env<T, F>(value: &str, key: &str, parse: F) -> PostgresResult<T>
 where
     F: FnOnce(&str) -> Option<T>,
 {
-    parse(&value)
+    parse(value)
         .ok_or_else(|| PostgresError::Config(format!("环境变量 {key} 不是合法数值: `{value}`")))
 }

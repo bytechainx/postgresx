@@ -3,9 +3,11 @@
     clippy::expect_used,
     clippy::panic,
     clippy::unreachable,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    clippy::missing_assert_message,
+    reason = "E2E 集成测试及辅助函数允许使用 unwrap/expect/panic/unreachable、长函数及无附言断言"
 )]
-//! E2E（postgresx）：在**真实** PostgreSQL 上执行核对器口径内的全部公开条目。
+//! E2E（postgresx）：在**真实** `PostgreSQL` 上执行核对器口径内的全部公开条目。
 //!
 //! 与 `live_postgres.rs`（E 维冒烟）不同，本文件对齐
 //! `cargo +nightly public-api --simplified` 导出面：`E2E_MANIFEST` + `cover::hit`。
@@ -271,7 +273,7 @@ mod cover {
         EXECUTED.get_or_init(|| Mutex::new(BTreeSet::new()))
     }
 
-    pub fn hit(kind: &'static str, id: &'static str) {
+    pub(super) fn hit(kind: &'static str, id: &'static str) {
         assert!(
             super::E2E_MANIFEST
                 .iter()
@@ -281,7 +283,7 @@ mod cover {
         log().lock().expect("覆盖登记表锁中毒").insert((kind, id));
     }
 
-    pub fn executed() -> BTreeSet<(&'static str, &'static str)> {
+    pub(super) fn executed() -> BTreeSet<(&'static str, &'static str)> {
         log().lock().expect("覆盖登记表锁中毒").clone()
     }
 }
@@ -317,18 +319,23 @@ fn assert_coverage_complete() {
         "以下 {} 条执行未登记在清单：{ghost:?}",
         ghost.len()
     );
-    eprintln!(
-        "E2E 覆盖：{}/{} 条公开条目全部执行（postgresx）",
-        executed.len(),
-        declared.len()
-    );
+    #[expect(
+        clippy::print_stderr,
+        reason = "E2E 覆盖验收完成时向 stderr 输出汇总计数"
+    )]
+    {
+        eprintln!(
+            "E2E 覆盖：{}/{} 条公开条目全部执行（postgresx）",
+            executed.len(),
+            declared.len()
+        );
+    }
 }
 
 fn unique_suffix() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|delta| delta.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |delta| delta.as_nanos());
     format!("{}_{}", std::process::id(), nanos)
 }
 
@@ -337,13 +344,16 @@ fn env_or(key: &str, fallback: &str) -> String {
 }
 
 fn percent_encode(value: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char);
+                out.push(char::from(byte));
             }
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => {
+                let _ = write!(&mut out, "%{byte:02X}");
+            }
         }
     }
     out
@@ -909,7 +919,7 @@ async fn e2e_postgres_all_public_api() {
             .await
             .expect("copy_out");
         hit("fn", "PostgresPool::copy_out_bytes");
-        assert!(!out.is_empty());
+        assert_ne!(out, Vec::<u8>::new());
 
         pool.with_transaction(|tx| {
             let insert = format!("INSERT INTO {table} (id, name) VALUES ($1, $2)");
@@ -1092,16 +1102,15 @@ async fn e2e_postgres_all_public_api() {
             .expect_err("42P01");
         assert!(matches!(missing, PostgresError::Missing(_)));
         let _ = format!("{missing}");
-        let unreachable = match tokio_postgres::Config::new()
+        let Err(unreachable) = tokio_postgres::Config::new()
             .host("127.0.0.1")
             .port(1)
             .user("e2e")
             .dbname("e2e")
             .connect(tokio_postgres::NoTls)
             .await
-        {
-            Ok(_) => panic!("本机 :1 必须拒绝"),
-            Err(error) => error,
+        else {
+            panic!("本机 :1 必须拒绝");
         };
         let _ = map_tokio_error(unreachable);
         hit("fn", "map_tokio_error");
@@ -1115,11 +1124,10 @@ async fn e2e_postgres_all_public_api() {
         let pool = PostgresPool::connect(PostgresConfig::from_env().expect("re-env"))
             .await
             .expect("reconnect");
-        if table_exists(&pool, SCHEMA_MIGRATIONS_TABLE).await {
-            panic!(
-                "目标库已有 {SCHEMA_MIGRATIONS_TABLE}，拒绝 E2E Migrator 写路径（避免触碰他人数据）。请换无该表的库。"
-            );
-        }
+        assert!(
+            !table_exists(&pool, SCHEMA_MIGRATIONS_TABLE).await,
+            "目标库已有 {SCHEMA_MIGRATIONS_TABLE}，拒绝 E2E Migrator 写路径（避免触碰他人数据）。请换无该表的库。"
+        );
         let mig_table = format!("pgx_e2e_mig_{}", unique_suffix());
         let migration = Migration::new(
             1,

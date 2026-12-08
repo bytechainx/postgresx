@@ -3,7 +3,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::unreachable,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "live 集成测试允许使用 unwrap/expect/panic/unreachable 及长函数"
 )]
 //! live 真连服测试（特性 002 起，e2e 全公开接口补齐）。
 //!
@@ -71,8 +72,7 @@ const LIVE_TIMEOUT: Duration = Duration::from_secs(60);
 fn unique_suffix() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|delta| delta.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |delta| delta.as_nanos());
     format!("{}_{}", std::process::id(), nanos)
 }
 
@@ -95,13 +95,16 @@ fn env_or(key: &str, fallback: &str) -> String {
 
 /// URL userinfo 百分号编码（密码可能含 `@` / `:` / `/` 等保留字符）。
 fn percent_encode(value: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char);
+                out.push(char::from(byte));
             }
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => {
+                let _ = write!(&mut out, "%{byte:02X}");
+            }
         }
     }
     out
@@ -243,7 +246,7 @@ async fn live_unique_table_roundtrip_and_cleanup() {
     .expect("live 用例不得超时");
 }
 
-/// 读取 from_env 配置（仅供脱敏断言复用，不建连）。
+/// 读取 `from_env` 配置（仅供脱敏断言复用，不建连）。
 fn connect_pool_config() -> PostgresConfig {
     PostgresConfig::from_env().expect("from_env 应成功")
 }
@@ -283,7 +286,8 @@ async fn live_config_entries_toml_url_builder() {
         );
         if let Ok(server_name) = std::env::var(ENV_TLS_SERVER_NAME) {
             if !server_name.is_empty() {
-                toml_text.push_str(&format!("tls_server_name = \"{server_name}\"\n"));
+                use std::fmt::Write as _;
+                let _ = writeln!(&mut toml_text, "tls_server_name = \"{server_name}\"");
             }
         }
         let from_toml = PostgresConfig::from_toml(&toml_text).expect("TOML 解析应成功");
@@ -615,7 +619,7 @@ async fn live_copy_in_out_roundtrip() {
     .expect("live 用例不得超时");
 }
 
-/// 事务生命周期：begin/commit/rollback、Failed 状态机、Drop 服务端回滚与 with_transaction 双路径。
+/// 事务生命周期：begin/commit/rollback、Failed 状态机、Drop 服务端回滚与 `with_transaction` 双路径。
 #[tokio::test]
 #[ignore = "需要真实 PostgreSQL 实例与 FOUNDATIONX_POSTGRESX_* 环境变量"]
 async fn live_transaction_lifecycle() {
@@ -940,7 +944,7 @@ async fn live_migrator_full_flow() {
     .expect("live 用例不得超时");
 }
 
-/// 重试三入口与 PgRetryConfig 构建器：以真实「连接拒绝」与真实「缺表」错误驱动。
+/// 重试三入口与 `PgRetryConfig` 构建器：以真实「连接拒绝」与真实「缺表」错误驱动。
 #[tokio::test]
 #[ignore = "需要真实 PostgreSQL 实例与 FOUNDATIONX_POSTGRESX_* 环境变量"]
 async fn live_retry_helpers_with_live_errors() {
@@ -1236,7 +1240,7 @@ async fn live_tls_require_fails_closed_on_untrusted_cert() {
 
 /// sslmode=prefer：服务端开启 TLS 时走 TLS 协商，证书不受信即失败（同为 fail-closed）。
 ///
-/// 环境前提同上（`ssl=on`）：服务端对 SSLRequest 应答 'S'，rustls 校验不受信证书 → 失败。
+/// 环境前提同上（`ssl=on`）：服务端对 `SSLRequest` 应答 'S'，rustls 校验不受信证书 → 失败。
 /// 若服务端关闭 TLS（应答 'N'），prefer 会回落明文连接成功，届时本用例应改断言。
 #[tokio::test]
 #[ignore = "需要真实 PostgreSQL 实例（ssl=on，证书非公共 CA）"]
@@ -1268,6 +1272,10 @@ async fn live_tls_prefer_fails_closed_when_server_tls_on() {
     .expect("live 用例不得超时");
 }
 
+fn to_param<T: ToSql + Sync>(value: &T) -> &(dyn ToSql + Sync) {
+    value
+}
+
 /// 批量读写三层入口（pool / conn / tx）真实往返：批量写 → 批量读 → 事务内批量。
 #[tokio::test]
 #[ignore = "需要真实 PostgreSQL 实例与 FOUNDATIONX_POSTGRESX_* 环境变量"]
@@ -1284,7 +1292,7 @@ async fn live_batch_read_write_roundtrip() {
             .await?;
 
             // 空批次是 no-op（不触碰连接）。
-            assert!(pool.execute_batch(&[]).await?.is_empty());
+            assert_eq!(pool.execute_batch(&[]).await?, Vec::<u64>::new());
             assert!(pool.query_batch(&[]).await?.is_empty());
 
             // 空 sql 在任何 I/O 前被拒绝。
@@ -1306,7 +1314,7 @@ async fn live_batch_read_write_roundtrip() {
             let params: Vec<[&(dyn ToSql + Sync); 2]> = ids
                 .iter()
                 .zip(names.iter())
-                .map(|(id, name)| [id as _, name as _])
+                .map(|(id, name)| [to_param(id), to_param(name)])
                 .collect();
             let statements: Vec<PgStatement<'_>> = insert_sqls
                 .iter()
@@ -1320,7 +1328,8 @@ async fn live_batch_read_write_roundtrip() {
             let select_sqls: Vec<String> = (0..3)
                 .map(|_| format!("SELECT name FROM {table} WHERE id = $1"))
                 .collect();
-            let id_params: Vec<[&(dyn ToSql + Sync); 1]> = ids.iter().map(|id| [id as _]).collect();
+            let id_params: Vec<[&(dyn ToSql + Sync); 1]> =
+                ids.iter().map(|id| [to_param(id)]).collect();
             let queries: Vec<PgStatement<'_>> = select_sqls
                 .iter()
                 .zip(id_params.iter())
@@ -1343,15 +1352,15 @@ async fn live_batch_read_write_roundtrip() {
             let update_params: Vec<[&(dyn ToSql + Sync); 2]> = ids
                 .iter()
                 .zip(new_names.iter())
-                .map(|(id, name)| [id as _, name as _])
+                .map(|(id, name)| [to_param(id), to_param(name)])
                 .collect();
             let updates: Vec<PgStatement<'_>> = update_sqls
                 .iter()
                 .zip(update_params.iter())
                 .map(|(sql, p)| PgStatement { sql, params: p })
                 .collect();
-            let updated = conn.execute_batch(&updates).await?;
-            assert_eq!(updated, vec![1, 1, 1]);
+            let updated_counts = conn.execute_batch(&updates).await?;
+            assert_eq!(updated_counts, vec![1, 1, 1]);
             drop(conn);
 
             // 事务级 query_batch：批内仍在同一事务。

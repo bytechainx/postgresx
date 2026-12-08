@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 以简化断言"
 )]
 //! 配置：校验正/反用例、环境变量与 URL 解析、密码脱敏、默认值。
 
@@ -44,11 +45,11 @@ struct EnvGuard<'a> {
     _lock: std::sync::MutexGuard<'a, ()>,
 }
 
-impl<'a> EnvGuard<'a> {
+impl EnvGuard<'_> {
     fn new(vars: &[(&str, &str)]) -> Self {
         let lock = ENV_LOCK
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         clear_managed();
         for (key, value) in vars {
             std::env::set_var(key, value);

@@ -1,4 +1,4 @@
-//! `postgresx` —— PostgreSQL 适配器：连接池、参数化 SQL、事务、迁移与 rustls TLS。
+//! `postgresx` —— `PostgreSQL` 适配器：连接池、参数化 SQL、事务、迁移与 rustls TLS。
 //!
 //! 本 crate 是零内部依赖的标准组件库，只依赖 crates.io 公开包，
 //! 可被任意 Rust 工程以源码或 git 依赖方式复用。
@@ -71,7 +71,7 @@
 //! | [`MakeRustlsConnect`] / [`build_client_config`] | rustls TLS 连接器与自定义根证书 |
 //! | [`with_retry_sync`] / [`with_retry_async`] / [`PgRetryConfig`] | 指数退避 + 抖动 + 总预算的重试 |
 //! | [`PostgresError`] / [`PostgresResult`] / [`ErrorKind`] | 统一错误、结果别名与 SQLSTATE 分类 |
-//! | [`wire`] / [`PgNumericWire`] / [`PgNumericText`] / [`check_pg_timestamp_lossless`] | PostgreSQL `NUMERIC` 二进制/文本无损边界与微秒时间戳截断校验 |
+//! | [`wire`] / [`PgNumericWire`] / [`PgNumericText`] / [`check_pg_timestamp_lossless`] | `PostgreSQL` `NUMERIC` 二进制/文本无损边界与微秒时间戳截断校验 |
 //! | [`Row`] / [`ToSql`] | 重新导出 `tokio_postgres` 的行类型与参数 trait |
 //!
 //! # 迁移相关
@@ -85,7 +85,8 @@
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
-        clippy::unreachable
+        clippy::unreachable,
+        reason = "测试代码允许使用 unwrap/expect/panic/unreachable 以简化断言"
     )
 )]
 #![forbid(unsafe_code)]
@@ -186,7 +187,7 @@ mod unit_smoke {
         assert!(matches!(error, PostgresError::Missing(_)));
 
         let tls = MakeRustlsConnect::with_webpki_roots().expect("tls 连接器");
-        assert!(!format!("{tls:?}").is_empty());
+        assert_ne!(format!("{tls:?}"), "");
         let _ = build_client_config().expect("rustls client config");
 
         let retry = PgRetryConfig::fixed(1, std::time::Duration::ZERO);

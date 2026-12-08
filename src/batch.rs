@@ -30,6 +30,16 @@ pub struct PgStatement<'a> {
     pub params: &'a [&'a (dyn ToSql + Sync)],
 }
 
+impl std::fmt::Debug for PgStatement<'_> {
+    /// 只打印 SQL 文本与参数个数（不回显参数取值，避免敏感值进入日志）。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgStatement")
+            .field("sql", &self.sql)
+            .field("params_len", &self.params.len())
+            .finish()
+    }
+}
+
 /// 校验批次形状：全部语句必须在任何 I/O 之前通过检查。
 pub(crate) fn validate_statements(statements: &[PgStatement<'_>]) -> PostgresResult<()> {
     for (index, statement) in statements.iter().enumerate() {

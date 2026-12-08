@@ -136,6 +136,10 @@ impl PostgresConfigBuilder {
     }
 
     /// 完成构建并校验。
+    ///
+    /// # Errors
+    ///
+    /// 缺少必填字段（`host` / `database` / `user`）或配置校验失败时返回 [`PostgresError::Config`]。
     pub fn build(self) -> PostgresResult<PostgresConfig> {
         let defaults = PostgresConfig::default();
         let config = PostgresConfig {

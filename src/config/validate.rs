@@ -12,6 +12,10 @@ impl PostgresConfig {
     ///
     /// 覆盖：必填字段、端口/池上限非零、超时非零、mTLS 成对、
     /// 以及「非 loopback 必须 `sslmode=require`」。
+    ///
+    /// # Errors
+    ///
+    /// 任一配置项不满足校验约束时返回 [`PostgresError::Config`]。
     pub fn validate(&self) -> PostgresResult<()> {
         if self.host.trim().is_empty() {
             return Err(PostgresError::Config(

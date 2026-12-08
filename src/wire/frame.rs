@@ -1,27 +1,27 @@
-//! PostgreSQL `NUMERIC` base-10000 二进制帧解析与规范十进制文本校验原语。
+//! `PostgreSQL` `NUMERIC` base-10000 二进制帧解析与规范十进制文本校验原语。
 
 use super::PgWireError;
 
-/// PostgreSQL `NUMERIC` 二进制协议正数标志位。
+/// `PostgreSQL` `NUMERIC` 二进制协议正数标志位。
 pub(super) const NUMERIC_SIGN_POS: u16 = 0x0000;
-/// PostgreSQL `NUMERIC` 二进制协议负数标志位。
+/// `PostgreSQL` `NUMERIC` 二进制协议负数标志位。
 pub(super) const NUMERIC_SIGN_NEG: u16 = 0x4000;
-/// PostgreSQL `NUMERIC` 二进制协议 `NaN` 标志位。
+/// `PostgreSQL` `NUMERIC` 二进制协议 `NaN` 标志位。
 pub(super) const NUMERIC_SIGN_NAN: u16 = 0xC000;
-/// PostgreSQL `NUMERIC` 二进制协议 `+Infinity` 标志位。
+/// `PostgreSQL` `NUMERIC` 二进制协议 `+Infinity` 标志位。
 pub(super) const NUMERIC_SIGN_PINF: u16 = 0xD000;
-/// PostgreSQL `NUMERIC` 二进制协议 `-Infinity` 标志位。
+/// `PostgreSQL` `NUMERIC` 二进制协议 `-Infinity` 标志位。
 pub(super) const NUMERIC_SIGN_NINF: u16 = 0xF000;
-/// PostgreSQL `NUMERIC` 二进制协议基数（base-10000）。
+/// `PostgreSQL` `NUMERIC` 二进制协议基数（base-10000）。
 pub(super) const NUMERIC_NBASE: u128 = 10_000;
-/// PostgreSQL `NUMERIC` 二进制协议单组数字上限（不含）。
+/// `PostgreSQL` `NUMERIC` 二进制协议单组数字上限（不含）。
 pub(super) const NUMERIC_NBASE_U16: u16 = 10_000;
-/// PostgreSQL `NUMERIC` 协议 `dscale` 上限（14 位掩码 `0x3FFF`）。
+/// `PostgreSQL` `NUMERIC` 协议 `dscale` 上限（14 位掩码 `0x3FFF`）。
 pub(super) const PG_MAX_DSCALE: u16 = 0x3FFF;
-/// PostgreSQL `NUMERIC` 二进制包头长度（`ndigits` + `weight` + `sign` + `dscale`）。
+/// `PostgreSQL` `NUMERIC` 二进制包头长度（`ndigits` + `weight` + `sign` + `dscale`）。
 pub(super) const NUMERIC_HEADER_LEN: usize = 8;
 
-/// 解析后的 PostgreSQL `NUMERIC` 二进制头部与 base-10000 数字组。
+/// 解析后的 `PostgreSQL` `NUMERIC` 二进制头部与 base-10000 数字组。
 pub(super) struct ParsedPgNumeric {
     pub(super) weight: i16,
     pub(super) is_negative: bool,
@@ -29,7 +29,7 @@ pub(super) struct ParsedPgNumeric {
     pub(super) digits: Vec<u16>,
 }
 
-/// 解析 PostgreSQL `NUMERIC` 二进制帧，拒绝特殊值、非法符号与越界数字组。
+/// 解析 `PostgreSQL` `NUMERIC` 二进制帧，拒绝特殊值、非法符号与越界数字组。
 pub(super) fn parse_pg_numeric_frame(raw: &[u8]) -> Result<ParsedPgNumeric, PgWireError> {
     if raw.len() < NUMERIC_HEADER_LEN {
         return Err(PgWireError::InvalidWireFormat {
@@ -136,23 +136,20 @@ pub(super) fn parse_decimal_components(input: &str) -> Result<(bool, &str, &str)
         (false, input)
     };
 
-    let (int_part, frac_part) = match body.split_once('.') {
-        Some((int_s, frac_s)) => {
-            if int_s.is_empty() || frac_s.is_empty() {
-                return Err(PgWireError::InvalidDecimalString {
-                    detail: format!("小数点前后均须有数字: {input:?}"),
-                });
-            }
-            (int_s, frac_s)
+    let (int_part, frac_part) = if let Some((int_s, frac_s)) = body.split_once('.') {
+        if int_s.is_empty() || frac_s.is_empty() {
+            return Err(PgWireError::InvalidDecimalString {
+                detail: format!("小数点前后均须有数字: {input:?}"),
+            });
         }
-        None => {
-            if body.is_empty() {
-                return Err(PgWireError::InvalidDecimalString {
-                    detail: format!("缺少数字主体: {input:?}"),
-                });
-            }
-            (body, "")
+        (int_s, frac_s)
+    } else {
+        if body.is_empty() {
+            return Err(PgWireError::InvalidDecimalString {
+                detail: format!("缺少数字主体: {input:?}"),
+            });
         }
+        (body, "")
     };
 
     if !int_part.bytes().all(|b| b.is_ascii_digit())
@@ -187,28 +184,40 @@ fn detect_special_decimal_literal(input: &str) -> Option<&'static str> {
     None
 }
 
-/// 将 `(magnitude: u128, is_negative: bool)` 安全转换为 `i128`（精确支持 `i128::MIN`）。
+/// 数值符号标记（避免函数签名中出现布尔参数）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NumericSign {
+    Positive,
+    Negative,
+}
+
+/// 将 `(magnitude: u128, sign: NumericSign)` 安全转换为 `i128`（精确支持 `i128::MIN`）。
 pub(super) fn signed_i128_from_magnitude(
     abs: u128,
-    is_negative: bool,
+    sign: NumericSign,
 ) -> Result<i128, PgWireError> {
     if abs == 0 {
         return Ok(0);
     }
-    if !is_negative {
-        i128::try_from(abs).map_err(|_| PgWireError::Overflow {
+    match sign {
+        NumericSign::Positive => i128::try_from(abs).map_err(|_| PgWireError::Overflow {
             detail: format!("正数尾数 {abs} 超出 i128::MAX"),
-        })
-    } else {
-        let min_mag = i128::MIN.unsigned_abs();
-        if abs == min_mag {
-            Ok(i128::MIN)
-        } else if abs < min_mag {
-            Ok(-(abs as i128))
-        } else {
-            Err(PgWireError::Overflow {
-                detail: format!("负数尾数 -{abs} 超出 i128::MIN"),
-            })
+        }),
+        NumericSign::Negative => {
+            let min_mag = i128::MIN.unsigned_abs();
+            match abs.cmp(&min_mag) {
+                std::cmp::Ordering::Equal => Ok(i128::MIN),
+                std::cmp::Ordering::Less => {
+                    i128::try_from(abs)
+                        .map(|val| -val)
+                        .map_err(|_| PgWireError::Overflow {
+                            detail: format!("负数尾数 -{abs} 超出 i128::MIN"),
+                        })
+                }
+                std::cmp::Ordering::Greater => Err(PgWireError::Overflow {
+                    detail: format!("负数尾数 -{abs} 超出 i128::MIN"),
+                }),
+            }
         }
     }
 }

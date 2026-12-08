@@ -8,8 +8,8 @@ use bytes::{BufMut, BytesMut};
 use tokio_postgres::types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
 
 use super::frame::{
-    parse_decimal_components, parse_pg_numeric_frame, signed_i128_from_magnitude, NUMERIC_NBASE,
-    NUMERIC_SIGN_NEG, NUMERIC_SIGN_POS,
+    parse_decimal_components, parse_pg_numeric_frame, signed_i128_from_magnitude, NumericSign,
+    NUMERIC_NBASE, NUMERIC_SIGN_NEG, NUMERIC_SIGN_POS,
 };
 use super::PgWireError;
 
@@ -98,7 +98,12 @@ impl PgNumericWire {
                     detail: format!("十进制值超出 i128 范围: {input}"),
                 })?;
         }
-        let mantissa = signed_i128_from_magnitude(abs, is_negative)?;
+        let sign = if is_negative {
+            NumericSign::Negative
+        } else {
+            NumericSign::Positive
+        };
+        let mantissa = signed_i128_from_magnitude(abs, sign)?;
         let scale = u8::try_from(frac_part.len()).map_err(|_| PgWireError::ScaleOutOfRange {
             scale: u16::MAX,
             max: MAX_NUMERIC_SCALE,
@@ -154,25 +159,34 @@ impl ToSql for PgNumericWire {
 
         let mut int_digits = Vec::with_capacity(10);
         while int_part > 0 {
-            let rem = (int_part % NUMERIC_NBASE) as u16;
+            let rem = u16::try_from(int_part % NUMERIC_NBASE).map_err(|_| {
+                Box::<dyn Error + Sync + Send>::from(PgWireError::Overflow {
+                    detail: "整数 base-10000 余数超出 u16".into(),
+                })
+            })?;
             int_digits.push(rem);
             int_part /= NUMERIC_NBASE;
         }
         int_digits.reverse();
 
-        let frac_groups = usize::from(self.scale.div_ceil(4));
-        let pad_zeros = frac_groups * 4 - usize::from(self.scale);
-        let mut scaled_frac = frac_part * 10_u128.pow(pad_zeros as u32);
+        let frac_groups_u8 = self.scale.div_ceil(4);
+        let frac_groups = usize::from(frac_groups_u8);
+        let pad_zeros = u32::from(frac_groups_u8 * 4 - self.scale);
+        let mut scaled_frac = frac_part * 10_u128.pow(pad_zeros);
         let mut frac_digits = vec![0_u16; frac_groups];
         for slot in frac_digits.iter_mut().rev() {
-            *slot = (scaled_frac % NUMERIC_NBASE) as u16;
+            *slot = u16::try_from(scaled_frac % NUMERIC_NBASE).map_err(|_| {
+                Box::<dyn Error + Sync + Send>::from(PgWireError::Overflow {
+                    detail: "小数 base-10000 余数超出 u16".into(),
+                })
+            })?;
             scaled_frac /= NUMERIC_NBASE;
         }
 
         let mut weight = i16::try_from(int_digits.len()).map_err(|_| {
-            Box::new(PgWireError::Overflow {
+            Box::<dyn Error + Sync + Send>::from(PgWireError::Overflow {
                 detail: "整数 base-10000 组数超出 i16".into(),
-            }) as Box<dyn Error + Sync + Send>
+            })
         })? - 1;
 
         let mut digits = Vec::with_capacity(int_digits.len() + frac_digits.len());
@@ -191,9 +205,9 @@ impl ToSql for PgNumericWire {
         let trimmed = &digits[start..end];
 
         let ndigits = u16::try_from(trimmed.len()).map_err(|_| {
-            Box::new(PgWireError::Overflow {
+            Box::<dyn Error + Sync + Send>::from(PgWireError::Overflow {
                 detail: "base-10000 组数超出 u16".into(),
-            }) as Box<dyn Error + Sync + Send>
+            })
         })?;
         out.put_u16(ndigits);
         out.put_i16(weight);
@@ -214,7 +228,7 @@ impl ToSql for PgNumericWire {
 
 impl<'a> FromSql<'a> for PgNumericWire {
     fn from_sql(_ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn Error + Sync + Send>> {
-        decode_pg_numeric_wire(raw).map_err(|err| Box::new(err) as Box<dyn Error + Sync + Send>)
+        decode_pg_numeric_wire(raw).map_err(Into::into)
     }
 
     fn accepts(ty: &Type) -> bool {
@@ -222,7 +236,7 @@ impl<'a> FromSql<'a> for PgNumericWire {
     }
 }
 
-/// 将 PostgreSQL `NUMERIC` 二进制帧解码为 [`PgNumericWire`]。
+/// 将 `PostgreSQL` `NUMERIC` 二进制帧解码为 [`PgNumericWire`]。
 fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
     let parsed = parse_pg_numeric_frame(raw)?;
     if parsed.dscale > u16::from(MAX_NUMERIC_SCALE) {
@@ -231,7 +245,10 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
             max: MAX_NUMERIC_SCALE,
         });
     }
-    let scale = parsed.dscale as u8;
+    let scale = u8::try_from(parsed.dscale).map_err(|_| PgWireError::ScaleOutOfRange {
+        scale: parsed.dscale,
+        max: MAX_NUMERIC_SCALE,
+    })?;
     if parsed.digits.is_empty() || parsed.digits.iter().all(|&d| d == 0) {
         return Ok(PgNumericWire { mantissa: 0, scale });
     }
@@ -258,7 +275,10 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
                     detail: format!("数值量级 10^{exp10} 超出 i128 表示范围"),
                 });
             }
-            let factor = 10_u128.pow(exp10 as u32);
+            let exp_u32 = u32::try_from(exp10).map_err(|_| PgWireError::Overflow {
+                detail: format!("十进制幂次 {exp10} 转换失败"),
+            })?;
+            let factor = 10_u128.pow(exp_u32);
             u128::from(digit)
                 .checked_mul(factor)
                 .ok_or_else(|| PgWireError::Overflow {
@@ -271,7 +291,10 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
                 ),
             });
         } else {
-            let divisor = 10_u16.pow((-exp10) as u32);
+            let neg_exp_u32 = u32::try_from(-exp10).map_err(|_| PgWireError::Overflow {
+                detail: format!("十进制负幂次 {exp10} 转换失败"),
+            })?;
+            let divisor = 10_u16.pow(neg_exp_u32);
             if digit % divisor != 0 {
                 return Err(PgWireError::InvalidWireFormat {
                     detail: format!("小数尾组 {digit} 在 dscale={scale} 下存在非零截断余数"),
@@ -285,6 +308,11 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
         })?;
     }
 
-    let mantissa = signed_i128_from_magnitude(abs, parsed.is_negative)?;
+    let sign = if parsed.is_negative {
+        NumericSign::Negative
+    } else {
+        NumericSign::Positive
+    };
+    let mantissa = signed_i128_from_magnitude(abs, sign)?;
     Ok(PgNumericWire { mantissa, scale })
 }

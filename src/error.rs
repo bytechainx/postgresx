@@ -11,16 +11,16 @@
 //!
 //! | SQLSTATE | 含义 | [`ErrorKind`] | [`PostgresError`] | 可重试 |
 //! |----------|------|---------------|-------------------|--------|
-//! | `23505` | unique_violation | [`ErrorKind::Conflict`] | [`PostgresError::Conflict`] | 否 |
+//! | `23505` | `unique_violation` | [`ErrorKind::Conflict`] | [`PostgresError::Conflict`] | 否 |
 //! | `23503` / `23502` / `23514` | FK / not-null / check | [`ErrorKind::Invalid`] | [`PostgresError::Backend`] | 否 |
-//! | `40001` / `40P01` | serialization_failure / deadlock | [`ErrorKind::Serialization`] | [`PostgresError::Serialization`] | 是 |
-//! | `42P01` | undefined_table | [`ErrorKind::Missing`] | [`PostgresError::Missing`] | 否 |
-//! | `42704` | undefined_object | [`ErrorKind::Missing`] | [`PostgresError::Missing`] | 否 |
-//! | `08*` | connection_exception | [`ErrorKind::Unavailable`] | [`PostgresError::Connection`] | 是 |
-//! | `57014` | query_canceled | [`ErrorKind::Cancelled`] | [`PostgresError::Backend`] | 否 |
+//! | `40001` / `40P01` | `serialization_failure` / deadlock | [`ErrorKind::Serialization`] | [`PostgresError::Serialization`] | 是 |
+//! | `42P01` | `undefined_table` | [`ErrorKind::Missing`] | [`PostgresError::Missing`] | 否 |
+//! | `42704` | `undefined_object` | [`ErrorKind::Missing`] | [`PostgresError::Missing`] | 否 |
+//! | `08*` | `connection_exception` | [`ErrorKind::Unavailable`] | [`PostgresError::Connection`] | 是 |
+//! | `57014` | `query_canceled` | [`ErrorKind::Cancelled`] | [`PostgresError::Backend`] | 否 |
 //! | `57P01` / `57P02` / `57P03` / `58*` | 运维干预 / 系统错误 | [`ErrorKind::Unavailable`] | [`PostgresError::Connection`] | 是 |
 //! | `53300` / `55P03` | 资源/锁暂时不可用 | [`ErrorKind::Transient`] | [`PostgresError::Connection`] | 是 |
-//! | `25*` | invalid_transaction_state | [`ErrorKind::Invariant`] | [`PostgresError::Backend`] | 否 |
+//! | `25*` | `invalid_transaction_state` | [`ErrorKind::Invariant`] | [`PostgresError::Backend`] | 否 |
 //! | 其余 | 未知 | [`ErrorKind::Internal`] | [`PostgresError::Backend`] | 否 |
 //!
 //! 未识别的 SQLSTATE 一律回落为 [`ErrorKind::Internal`]，绝不猜测为可重试。
@@ -200,63 +200,33 @@ impl fmt::Display for ErrorKind {
 #[must_use]
 pub fn error_kind_from_sqlstate(code: &str) -> ErrorKind {
     match code {
-        // Class 08 — Connection Exception
-        c if c.starts_with("08") => ErrorKind::Unavailable,
-
-        // Class 28 — Invalid Authorization Specification
-        "28P01" | "28000" => ErrorKind::Invalid,
-
-        // Class 3D — Invalid Catalog Name
-        "3D000" => ErrorKind::Invalid,
-
-        // Class 22 — Data Exception
-        c if c.starts_with("22") => ErrorKind::Invalid,
+        // Class 08 — Connection Exception；Class 57（除 57014）— Operator Intervention；Class 58 — System Error
+        "57014" => ErrorKind::Cancelled, // query_canceled
+        c if c.starts_with("08") || c.starts_with("57") || c.starts_with("58") => {
+            ErrorKind::Unavailable
+        }
 
         // Class 23 — Integrity Constraint Violation
-        "23505" => ErrorKind::Conflict, // unique_violation
-        "23503" => ErrorKind::Invalid,  // foreign_key_violation
-        "23502" => ErrorKind::Invalid,  // not_null_violation
-        "23514" => ErrorKind::Invalid,  // check_violation
-        c if c.starts_with("23") => ErrorKind::Conflict,
+        "23503" | "23502" | "23514" => ErrorKind::Invalid, // FK / not-null / check
+        c if c.starts_with("23") => ErrorKind::Conflict,   // 含 23505 unique_violation
 
         // Class 25 — Invalid Transaction State
         c if c.starts_with("25") => ErrorKind::Invariant,
 
-        "40P01" => ErrorKind::Serialization, // deadlock_detected
-        "40001" => ErrorKind::Serialization, // serialization_failure
+        // Class 40 — Transaction Rollback（含 40P01 deadlock_detected / 40001 serialization_failure）
         c if c.starts_with("40") => ErrorKind::Serialization,
 
-        // Class 42 — Syntax Error or Access Rule Violation
-        "42P01" => ErrorKind::Missing, // undefined_table
-        "42703" => ErrorKind::Invalid, // undefined_column
-        "42704" => ErrorKind::Missing, // undefined_object
-        "42601" => ErrorKind::Invalid, // syntax_error
-        "42501" => ErrorKind::Invalid, // insufficient_privilege
-        c if c.starts_with("42") => ErrorKind::Invalid,
+        // Class 42 — 缺失对象（42P01 undefined_table / 42704 undefined_object）
+        "42P01" | "42704" => ErrorKind::Missing,
 
-        // Class 53 — Insufficient Resources
-        "53300" => ErrorKind::Transient, // too_many_connections
-        "53200" => ErrorKind::Transient, // out_of_memory
-        c if c.starts_with("53") => ErrorKind::Transient,
+        // Class 28 / 3D / P0001 / 22* / 42* 其余（语法、列不存在、权限、数据异常、raise_exception）
+        "28P01" | "28000" | "3D000" | "P0001" => ErrorKind::Invalid,
+        c if c.starts_with("22") || c.starts_with("42") => ErrorKind::Invalid,
 
-        // Class 55 — Object Not In Prerequisite State
-        "55P03" => ErrorKind::Transient, // lock_not_available
-        c if c.starts_with("55") => ErrorKind::Transient,
+        // Class 53 — Insufficient Resources（53300/53200）与 Class 55 — Object Not In Prerequisite State（55P03）
+        c if c.starts_with("53") || c.starts_with("55") => ErrorKind::Transient,
 
-        // Class 57 — Operator Intervention
-        "57014" => ErrorKind::Cancelled, // query_canceled
-        "57P01" | "57P02" | "57P03" => ErrorKind::Unavailable,
-        c if c.starts_with("57") => ErrorKind::Unavailable,
-
-        // Class 58 — System Error
-        c if c.starts_with("58") => ErrorKind::Unavailable,
-
-        // Class XX — Internal Error
-        c if c.starts_with("XX") => ErrorKind::Internal,
-
-        // P0001 raise_exception
-        "P0001" => ErrorKind::Invalid,
-
+        // Class XX — Internal Error 及其他未识别 SQLSTATE
         _ => ErrorKind::Internal,
     }
 }
@@ -283,6 +253,10 @@ pub fn error_from_sqlstate(code: &str, message: impl Into<String>) -> PostgresEr
 
 /// 映射 `tokio_postgres::Error`。
 #[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "保持既有公开 API 签名兼容，便于直接作为 Result::map_err 回调传入"
+)]
 pub fn map_tokio_error(err: tokio_postgres::Error) -> PostgresError {
     if err.is_closed() {
         return PostgresError::Connection(format!("postgres 连接已关闭: {err}"));
@@ -321,7 +295,7 @@ pub fn map_pool_error(err: deadpool_postgres::PoolError) -> PostgresError {
 }
 
 /// 映射建池错误。
-pub(crate) fn map_create_pool_error(err: deadpool_postgres::CreatePoolError) -> PostgresError {
+pub(crate) fn map_create_pool_error(err: &deadpool_postgres::CreatePoolError) -> PostgresError {
     PostgresError::Connection(format!("postgres 创建连接池失败: {err}"))
 }
 

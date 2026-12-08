@@ -77,7 +77,7 @@ pub struct PostgresHealth {
 pub struct PostgresPool {
     inner: Pool,
     closed: Arc<AtomicBool>,
-    summary: Arc<String>,
+    summary: Arc<str>,
     acquire_timeout: Duration,
     operation_timeout: Duration,
 }
@@ -88,12 +88,16 @@ impl std::fmt::Debug for PostgresPool {
             .field("closed", &self.closed.load(Ordering::Relaxed))
             .field("summary", &self.summary)
             .field("stats", &self.stats())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl PostgresPool {
     /// 按配置建立连接池，并验证至少能借出连接（`SELECT 1` 冒烟）。
+    ///
+    /// # Errors
+    ///
+    /// 配置非法、TLS 构造失败或首次 `SELECT 1` 连通性探测失败时返回对应 [`PostgresError`]。
     pub async fn connect(config: PostgresConfig) -> PostgresResult<Self> {
         let pool = Self::new(config)?;
         pool.ping().await?;
@@ -105,13 +109,21 @@ impl PostgresPool {
     /// 用于启动阶段分离「配置错误」与「服务不可达」，或希望自行控制首次连接时机
     /// 的场景；首次 `acquire` / `ping` 才可能因网络失败。生产默认建议用
     /// [`Self::connect`]。
+    ///
+    /// # Errors
+    ///
+    /// 配置未通过校验、TLS 证书加载失败或 deadpool 建池失败时返回对应 [`PostgresError`]。
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "保持既有公开构造 API 兼容，与 PostgresPool::connect 接收所有权配置一致"
+    )]
     pub fn new(config: PostgresConfig) -> PostgresResult<Self> {
         config.validate()?;
         let deadpool_config = config.to_deadpool_config();
         let pool = match config.sslmode {
             SslMode::Disable => deadpool_config
                 .create_pool(Some(deadpool_postgres::Runtime::Tokio1), NoTls)
-                .map_err(map_create_pool_error)?,
+                .map_err(|err| map_create_pool_error(&err))?,
             SslMode::Prefer | SslMode::Require => {
                 let tls = MakeRustlsConnect::with_options(
                     config.tls_ca_file.as_deref(),
@@ -120,14 +132,14 @@ impl PostgresPool {
                 )?;
                 deadpool_config
                     .create_pool(Some(deadpool_postgres::Runtime::Tokio1), tls)
-                    .map_err(map_create_pool_error)?
+                    .map_err(|err| map_create_pool_error(&err))?
             }
         };
 
         Ok(Self {
             inner: pool,
             closed: Arc::new(AtomicBool::new(false)),
-            summary: Arc::new(format!(
+            summary: Arc::<str>::from(format!(
                 "{}:{}/{} user={} sslmode={} pool={}",
                 config.host,
                 config.port,
@@ -158,6 +170,10 @@ impl PostgresPool {
     }
 
     /// 借出连接（使用配置中的 `acquire_timeout`）。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、等待超时或底层建连失败时返回对应 [`PostgresError`]。
     pub async fn acquire(&self) -> PostgresResult<PgConnection> {
         self.acquire_with(self.acquire_timeout).await
     }
@@ -165,6 +181,10 @@ impl PostgresPool {
     /// 在给定截止时间内借出连接。
     ///
     /// `deadline` 为零返回配置错误；等待超时返回 [`PostgresError::Timeout`]。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、`deadline` 为零、等待超时或底层建连失败时返回对应 [`PostgresError`]。
     pub async fn acquire_with(&self, deadline: Duration) -> PostgresResult<PgConnection> {
         self.ensure_open()?;
         if deadline.is_zero() {
@@ -180,12 +200,20 @@ impl PostgresPool {
     }
 
     /// 参数化 `EXECUTE`（短借连接），返回影响行数。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接或执行 SQL 失败时返回对应 [`PostgresError`]。
     pub async fn execute(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> PostgresResult<u64> {
         let mut conn = self.acquire().await?;
         conn.execute(sql, params).await
     }
 
     /// 参数化查询，恰好一行。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接失败、查询失败或结果行数不为 1 时返回对应 [`PostgresError`]。
     pub async fn query_one(
         &self,
         sql: &str,
@@ -196,6 +224,10 @@ impl PostgresPool {
     }
 
     /// 参数化查询，0..N 行。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接或执行查询失败时返回对应 [`PostgresError`]。
     pub async fn query(
         &self,
         sql: &str,
@@ -206,6 +238,10 @@ impl PostgresPool {
     }
 
     /// 参数化查询，可选单行（0 行 → `Ok(None)`，多行 → 错误）。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接失败、查询失败或结果超过 1 行时返回对应 [`PostgresError`]。
     pub async fn query_opt(
         &self,
         sql: &str,
@@ -221,6 +257,10 @@ impl PostgresPool {
     /// 池关闭状态、批内空 `sql` 与空批次均在任何连接借用或 I/O 前处理；
     /// **部分提交**：首个错误立即返回，其余在途语句可能已在服务端完成，
     /// 重试须由调用方做记录级幂等。全批共享一次 `operation_timeout`。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、批内含空 SQL、借用连接失败或任一语句执行失败/超时时返回对应 [`PostgresError`]。
     pub async fn execute_batch(&self, statements: &[PgStatement<'_>]) -> PostgresResult<Vec<u64>> {
         self.ensure_open()?;
         validate_statements(statements)?;
@@ -233,6 +273,10 @@ impl PostgresPool {
 
     /// 批量参数化查询：单次借连接，同连接并发下发，返回与输入同序的行集。
     /// 语义与 [`Self::execute_batch`] 相同。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、批内含空 SQL、借用连接失败或任一语句执行失败/超时时返回对应 [`PostgresError`]。
     pub async fn query_batch(
         &self,
         statements: &[PgStatement<'_>],
@@ -247,12 +291,20 @@ impl PostgresPool {
     }
 
     /// `COPY ... FROM STDIN`：写入有界字节缓冲，返回影响行数。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接失败、参数非法、载荷超限或 `COPY IN` 执行失败/超时时返回对应 [`PostgresError`]。
     pub async fn copy_in_bytes(&self, statement: &str, data: &[u8]) -> PostgresResult<u64> {
         let mut conn = self.acquire().await?;
         conn.copy_in_bytes(statement, data).await
     }
 
     /// `COPY ... TO STDOUT`：读出有界字节缓冲。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接失败、参数非法、输出超限或 `COPY OUT` 执行失败/超时时返回对应 [`PostgresError`]。
     pub async fn copy_out_bytes(
         &self,
         statement: &str,
@@ -275,6 +327,10 @@ impl PostgresPool {
     ///
     /// 业务失败时尽力回滚；若回滚同样失败，返回**保留原始分类**并附带回滚上下文
     /// 的错误，不会把「业务失败」伪装成「回滚失败」。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接、`BEGIN`、业务闭包执行或 `COMMIT` 失败时返回对应 [`PostgresError`]。
     pub async fn with_transaction<F, T>(&self, f: F) -> PostgresResult<T>
     where
         F: for<'a> FnOnce(&'a mut PgTransaction) -> BoxFuture<'a, PostgresResult<T>>,
@@ -296,12 +352,20 @@ impl PostgresPool {
     }
 
     /// 显式开启事务（调用方负责 commit / rollback）。
+    ///
+    /// # Errors
+    ///
+    /// 借用连接或执行 `BEGIN` 失败时返回对应 [`PostgresError`]。
     pub async fn begin(&self) -> PostgresResult<PgTransaction> {
         let conn = self.acquire().await?;
         conn.begin().await
     }
 
     /// 健康检查：`SELECT 1` 成功返回 `Ok(())`。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、借用连接失败、`SELECT 1` 执行失败或返回值不为 1 时返回对应 [`PostgresError`]。
     pub async fn ping(&self) -> PostgresResult<()> {
         self.ensure_open()?;
         let mut conn = self.acquire().await?;
@@ -314,6 +378,10 @@ impl PostgresPool {
     }
 
     /// 健康检查：返回服务端版本、延迟与池快照。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、借用连接失败或查询 `SHOW server_version` 失败时返回对应 [`PostgresError`]。
     pub async fn health_check(&self) -> PostgresResult<PostgresHealth> {
         self.ensure_open()?;
         let started = Instant::now();
@@ -366,7 +434,7 @@ mod tests {
         assert_eq!(stats.max_size, 3);
         assert!(!stats.closed);
         assert!(pool.summary().contains("127.0.0.1"));
-        assert!(!format!("{pool:?}").is_empty());
+        assert_ne!(format!("{pool:?}"), "");
 
         pool.close();
         assert!(pool.stats().closed);
@@ -408,7 +476,7 @@ mod tests {
         match result {
             Ok(Err(error)) => assert!(error.is_retryable(), "连接失败应可重试: {error}"),
             Ok(Ok(_)) => panic!("不可达地址不应连接成功"),
-            Err(_) => panic!("connect 必须受内部截止时间约束"),
+            Err(elapsed) => panic!("connect 必须受内部截止时间约束: {elapsed}"),
         }
     }
 
@@ -475,7 +543,7 @@ mod tests {
     async fn empty_batch_is_noop_before_io() {
         let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
         let exec_res = pool.execute_batch(&[]).await.expect("空批次应为 no-op");
-        assert!(exec_res.is_empty());
+        assert_eq!(exec_res, Vec::<u64>::new());
 
         let query_res = pool.query_batch(&[]).await.expect("空批次应为 no-op");
         assert!(query_res.is_empty());

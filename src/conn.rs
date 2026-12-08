@@ -55,6 +55,10 @@ impl PgConnection {
     ///
     /// # 安全
     /// 调用方必须使用 `$1..$N` 占位符；禁止字符串拼接用户输入。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃、操作超时或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn execute(
         &mut self,
         sql: &str,
@@ -75,6 +79,10 @@ impl PgConnection {
     }
 
     /// 参数化查询，期望恰好一行。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃、操作超时、结果行数不为 1 或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn query_one(
         &mut self,
         sql: &str,
@@ -98,6 +106,10 @@ impl PgConnection {
     }
 
     /// 参数化查询，返回 0..N 行。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃、操作超时或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn query(
         &mut self,
         sql: &str,
@@ -117,6 +129,10 @@ impl PgConnection {
     }
 
     /// 可选单行：0 行 → `Ok(None)`，超过 1 行 → 错误。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃、操作超时、结果超过 1 行或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn query_opt(
         &mut self,
         sql: &str,
@@ -145,6 +161,10 @@ impl PgConnection {
     /// 先检查连接是否已丢弃，再校验语句和处理空批次。全批共享一次 `operation_timeout`。
     /// **部分提交**：首个错误立即返回，其余在途语句可能已在服务端完成，
     /// 重试须由调用方做记录级幂等。超时/取消时连接脱池。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃、批内含空 SQL、执行超时或任一语句失败时返回对应 [`PostgresError`]。
     pub async fn execute_batch(
         &mut self,
         statements: &[PgStatement<'_>],
@@ -176,6 +196,10 @@ impl PgConnection {
 
     /// 批量参数化查询：同一连接上并发下发，返回与输入同序的行集。
     /// 语义与 [`Self::execute_batch`] 相同（部分提交、共享超时、超时脱池）。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃、批内含空 SQL、执行超时或任一语句失败时返回对应 [`PostgresError`]。
     pub async fn query_batch(
         &mut self,
         statements: &[PgStatement<'_>],
@@ -206,6 +230,10 @@ impl PgConnection {
     ///
     /// - `statement` 必须是完整 `COPY ... FROM STDIN ...` SQL（禁止拼接不可信标识符）；
     /// - 载荷上限 [`DEFAULT_COPY_IN_MAX_BYTES`]；超时或出错时连接脱池。
+    ///
+    /// # Errors
+    ///
+    /// 语句为空、载荷超限、连接已丢弃、操作超时或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn copy_in_bytes(&mut self, statement: &str, data: &[u8]) -> PostgresResult<u64> {
         if statement.trim().is_empty() {
             return Err(PostgresError::Config(
@@ -248,6 +276,10 @@ impl PgConnection {
     ///
     /// - `max_bytes == 0` 时使用 [`DEFAULT_COPY_OUT_MAX_BYTES`]；
     /// - 超过上限返回配置错误并脱池（流可能未读完，连接不可复用）。
+    ///
+    /// # Errors
+    ///
+    /// 语句为空、输出超过 `max_bytes`、连接已丢弃、操作超时或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn copy_out_bytes(
         &mut self,
         statement: &str,
@@ -297,6 +329,10 @@ impl PgConnection {
     }
 
     /// 开启事务，消费本连接。
+    ///
+    /// # Errors
+    ///
+    /// 连接已丢弃或 `BEGIN` 超时/失败时返回对应 [`PostgresError`]。
     pub async fn begin(mut self) -> PostgresResult<PgTransaction> {
         let client = self.client.take().ok_or_else(Self::discarded_connection)?;
         PgTransaction::begin(client, self.operation_timeout).await
