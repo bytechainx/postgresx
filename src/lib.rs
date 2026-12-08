@@ -71,6 +71,7 @@
 //! | [`MakeRustlsConnect`] / [`build_client_config`] | rustls TLS 连接器与自定义根证书 |
 //! | [`with_retry_sync`] / [`with_retry_async`] / [`PgRetryConfig`] | 指数退避 + 抖动 + 总预算的重试 |
 //! | [`PostgresError`] / [`PostgresResult`] / [`ErrorKind`] | 统一错误、结果别名与 SQLSTATE 分类 |
+//! | [`wire`] / [`PgNumericWire`] / [`PgNumericText`] / [`check_pg_timestamp_lossless`] | PostgreSQL `NUMERIC` 二进制/文本无损边界与微秒时间戳截断校验 |
 //! | [`Row`] / [`ToSql`] | 重新导出 `tokio_postgres` 的行类型与参数 trait |
 //!
 //! # 迁移相关
@@ -101,6 +102,7 @@ mod pool;
 mod resilience;
 mod tls;
 mod tx;
+pub mod wire;
 
 pub use batch::PgStatement;
 pub use config::{
@@ -126,6 +128,9 @@ pub use tls::{
     MakeRustlsConnect, RustlsConnect, RustlsStream,
 };
 pub use tx::{PgTransaction, TxStatus};
+pub use wire::{
+    check_pg_timestamp_lossless, PgNumericText, PgNumericWire, PgWireError, MAX_NUMERIC_SCALE,
+};
 
 /// 常用 re-export：行类型与参数 trait。
 pub use tokio_postgres::{types::ToSql, Row};
@@ -150,6 +155,9 @@ mod unit_smoke {
         assert_send_sync::<MigrationStatus>();
         assert_send_sync::<PgRetryConfig>();
         assert_send_sync::<Migrator>();
+        assert_send_sync::<PgNumericWire>();
+        assert_send_sync::<PgNumericText>();
+        assert_send_sync::<PgWireError>();
     }
 
     #[test]
