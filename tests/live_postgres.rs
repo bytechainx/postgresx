@@ -11,7 +11,7 @@
 //! 全部用例 `#[ignore]`，默认不跑（CI 行为不变）。本地显式运行：
 //!
 //! ```bash
-//! set -a; source /home/zone/workspace/sre/secrets/env/postgresx.env; set +a
+//! eval "$(node /home/workspace/bytechainx/scripts/lib/config-file.mjs --shell-export /home/workspace/bytechainx/.config/postgresx.toml)"
 //! cd /home/workspace/bytechainx/postgresx
 //! CARGO_TARGET_DIR=/home/workspace/bytechainx/.cargo/target \
 //!   cargo test --test live_postgres -- --ignored --test-threads=1
