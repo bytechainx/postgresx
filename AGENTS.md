@@ -29,8 +29,11 @@ src/
 │   └── validate.rs  # validate：必填/非零/mTLS 成对/非 loopback 必须 require
 ├── pool.rs         # PostgresPool：acquire/execute/query/execute_batch/query_batch/with_transaction/ping/health_check/stats/close
 ├── conn.rs         # PgConnection：参数化 SQL + execute_batch/query_batch + COPY IN/OUT 原语与载荷上限常量
-├── tx.rs           # PgTransaction + TxStatus 状态机（含 execute_batch/query_batch）
-├── migration.rs    # Migrator / Migration：advisory lock + SHA-256 checksum，verify() 不自动 DDL
+├── tx.rs           # PgTransaction + TxStatus：事务生命周期与单语句执行
+├── tx/             # 事务内批量执行与查询
+│   └── pipeline.rs
+├── migration.rs    # 迁移类型、常量与启动校验入口
+├── migration/      # 定义校验、状态判定、执行编排与单条迁移事务
 ├── resilience.rs   # PgRetryConfig + with_retry_sync/with_retry_async：指数退避 + 抖动 + 总预算
 └── tls.rs          # MakeRustlsConnect / build_client_config*：rustls 连接器（CA / mTLS）
 tests/
@@ -63,7 +66,7 @@ docs/
 - 非 loopback 主机在 `validate()` 阶段强制 `sslmode=require`；rustls 始终校验服务端证书，无 insecure 旁路
 - 禁止裸 `unwrap()`（库代码）/ 无注释 `expect()`
 - 异步代码使用 tokio，禁止在 async 中做阻塞 I/O
-- 迁移：`verify()` 只校验（checksum / 未知版本），绝不自动执行 DDL；`apply()` 须显式调用；事务块内禁用语句（`CREATE INDEX CONCURRENTLY` / `VACUUM`）保守拒绝
+- 迁移：`verify()` 确保历史表存在并校验 checksum 和未知版本。`verify_read_only()` 不建表。`apply()` 显式应用迁移，并保守拒绝 `CREATE INDEX CONCURRENTLY`、`VACUUM` 等不可事务化语句。
 
 ## 门禁（P0）
 

@@ -106,7 +106,9 @@ impl PostgresConfigBuilder {
         self.operation_timeout = Some(timeout);
         self
     }
+}
 
+impl PostgresConfigBuilder {
     /// 额外 PEM CA 文件路径。
     #[must_use]
     pub fn tls_ca_file(mut self, path: impl Into<PathBuf>) -> Self {

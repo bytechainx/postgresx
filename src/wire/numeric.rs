@@ -154,20 +154,10 @@ impl ToSql for PgNumericWire {
         };
         let abs = self.mantissa.unsigned_abs();
         let pow10 = 10_u128.pow(u32::from(self.scale));
-        let mut int_part = abs / pow10;
+        let int_part = abs / pow10;
         let frac_part = abs % pow10;
 
-        let mut int_digits = Vec::with_capacity(10);
-        while int_part > 0 {
-            let rem = u16::try_from(int_part % NUMERIC_NBASE).map_err(|_| {
-                Box::<dyn Error + Sync + Send>::from(PgWireError::Overflow {
-                    detail: "整数 base-10000 余数超出 u16".into(),
-                })
-            })?;
-            int_digits.push(rem);
-            int_part /= NUMERIC_NBASE;
-        }
-        int_digits.reverse();
+        let int_digits = integer_base10000_digits(int_part)?;
 
         let frac_groups_u8 = self.scale.div_ceil(4);
         let frac_groups = usize::from(frac_groups_u8);
@@ -234,6 +224,19 @@ impl<'a> FromSql<'a> for PgNumericWire {
     fn accepts(ty: &Type) -> bool {
         *ty == Type::NUMERIC
     }
+}
+
+fn integer_base10000_digits(mut int_part: u128) -> Result<Vec<u16>, PgWireError> {
+    let mut int_digits = Vec::with_capacity(10);
+    while int_part > 0 {
+        let rem = u16::try_from(int_part % NUMERIC_NBASE).map_err(|_| PgWireError::Overflow {
+            detail: "整数 base-10000 余数超出 u16".into(),
+        })?;
+        int_digits.push(rem);
+        int_part /= NUMERIC_NBASE;
+    }
+    int_digits.reverse();
+    Ok(int_digits)
 }
 
 /// 将 `PostgreSQL` `NUMERIC` 二进制帧解码为 [`PgNumericWire`]。

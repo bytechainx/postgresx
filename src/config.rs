@@ -328,7 +328,9 @@ impl PostgresConfig {
         config.validate()?;
         Ok(config)
     }
+}
 
+impl PostgresConfig {
     /// 是否配置了非空密码（不暴露明文）。
     #[must_use]
     pub fn has_password(&self) -> bool {

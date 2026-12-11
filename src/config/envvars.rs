@@ -102,21 +102,25 @@ impl PostgresConfig {
                     raw.parse::<u64>().ok()
                 })?);
         }
-        if let Some(value) = env_optional(ENV_TLS_CA_FILE) {
-            config.tls_ca_file = Some(PathBuf::from(value));
-        }
-        if let Some(value) = env_optional(ENV_TLS_SERVER_NAME) {
-            config.tls_server_name = Some(value);
-        }
-        if let Some(value) = env_optional(ENV_TLS_CLIENT_CERT) {
-            config.tls_client_cert = Some(PathBuf::from(value));
-        }
-        if let Some(value) = env_optional(ENV_TLS_CLIENT_KEY) {
-            config.tls_client_key = Some(PathBuf::from(value));
-        }
+        apply_tls_env(&mut config);
 
         config.validate()?;
         Ok(config)
+    }
+}
+
+fn apply_tls_env(config: &mut PostgresConfig) {
+    if let Some(value) = env_optional(ENV_TLS_CA_FILE) {
+        config.tls_ca_file = Some(PathBuf::from(value));
+    }
+    if let Some(value) = env_optional(ENV_TLS_SERVER_NAME) {
+        config.tls_server_name = Some(value);
+    }
+    if let Some(value) = env_optional(ENV_TLS_CLIENT_CERT) {
+        config.tls_client_cert = Some(PathBuf::from(value));
+    }
+    if let Some(value) = env_optional(ENV_TLS_CLIENT_KEY) {
+        config.tls_client_key = Some(PathBuf::from(value));
     }
 }
 

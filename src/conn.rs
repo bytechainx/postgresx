@@ -104,7 +104,9 @@ impl PgConnection {
             ))),
         }
     }
+}
 
+impl PgConnection {
     /// 参数化查询，返回 0..N 行。
     ///
     /// # Errors
@@ -154,7 +156,9 @@ impl PgConnection {
             ))),
         }
     }
+}
 
+impl PgConnection {
     /// 批量参数化 `EXECUTE`：同一连接上并发下发（协议级 pipeline），
     /// 返回与输入同序的影响行数。空批次返回空 `Vec`（不触碰连接）。
     ///
@@ -225,7 +229,9 @@ impl PgConnection {
             ))),
         }
     }
+}
 
+impl PgConnection {
     /// `COPY ... FROM STDIN`：把 `data` 作为单块写入，返回影响行数。
     ///
     /// - `statement` 必须是完整 `COPY ... FROM STDIN ...` SQL（禁止拼接不可信标识符）；
@@ -271,7 +277,9 @@ impl PgConnection {
             ))),
         }
     }
+}
 
+impl PgConnection {
     /// `COPY ... TO STDOUT`：聚合数据块，受 `max_bytes` 上限约束。
     ///
     /// - `max_bytes == 0` 时使用 [`DEFAULT_COPY_OUT_MAX_BYTES`]；
@@ -327,7 +335,9 @@ impl PgConnection {
             ))),
         }
     }
+}
 
+impl PgConnection {
     /// 开启事务，消费本连接。
     ///
     /// # Errors

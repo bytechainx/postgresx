@@ -1,3 +1,5 @@
+//! postgresx 热路径基准测试：配置构造 + 校验（无网络）。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,7 @@
     clippy::unreachable,
     reason = "基准测试允许使用 unwrap/expect/panic/unreachable"
 )]
-//! postgresx 热路径基准测试：配置构造 + 校验（无网络）。
+
 use std::hint::black_box;
 use std::time::Instant;
 

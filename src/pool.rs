@@ -168,7 +168,9 @@ impl PostgresPool {
             Ok(())
         }
     }
+}
 
+impl PostgresPool {
     /// 借出连接（使用配置中的 `acquire_timeout`）。
     ///
     /// # Errors
@@ -250,7 +252,9 @@ impl PostgresPool {
         let mut conn = self.acquire().await?;
         conn.query_opt(sql, params).await
     }
+}
 
+impl PostgresPool {
     /// 批量参数化 `EXECUTE`：单次借连接，同连接并发下发（协议级 pipeline），
     /// 返回与输入同序的影响行数。空批次返回空 `Vec`（不触碰连接）。
     ///
@@ -313,7 +317,9 @@ impl PostgresPool {
         let mut conn = self.acquire().await?;
         conn.copy_out_bytes(statement, max_bytes).await
     }
+}
 
+impl PostgresPool {
     /// 在事务中执行闭包：`Ok` → commit，`Err` → rollback。
     ///
     /// 闭包获得 [`PgTransaction`]，可在同一事务内执行多条参数化 SQL：
@@ -360,7 +366,9 @@ impl PostgresPool {
         let conn = self.acquire().await?;
         conn.begin().await
     }
+}
 
+impl PostgresPool {
     /// 健康检查：`SELECT 1` 成功返回 `Ok(())`。
     ///
     /// # Errors

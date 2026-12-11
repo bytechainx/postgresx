@@ -12,15 +12,21 @@
 //! - `Drop` 时若仍持有连接，直接把连接移出池并关闭 session（由服务端回滚事务），
 //!   绝不做 fire-and-forget 的异步回滚。
 
+// [INPUT]: 依赖池连接保护与事务错误映射。
+// [OUTPUT]: 提供事务句柄、生命周期控制与 SQL 执行入口。
+// [POS]: 持有事务连接与状态。pipeline.rs 复用同一状态机执行批次。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
 use std::time::Duration;
 
 use deadpool_postgres::Object;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::Row;
 
-use crate::batch::{self, PgStatement};
 use crate::error::{map_tokio_error, PostgresError, PostgresResult};
 use crate::guard::PooledObjectGuard;
+
+mod pipeline;
 
 /// 事务状态。
 #[non_exhaustive]
@@ -139,7 +145,9 @@ impl PgTransaction {
             )),
         }
     }
+}
 
+impl PgTransaction {
     /// 执行多语句 SQL（simple query / `batch_execute`）。
     ///
     /// 仅用于 crate 内**受信任**脚本（迁移 DDL）；禁止拼接用户输入。
@@ -195,85 +203,9 @@ impl PgTransaction {
             ))),
         }
     }
+}
 
-    /// 批量参数化 `EXECUTE`：同一事务连接上并发下发（协议级 pipeline），
-    /// 返回与输入同序的影响行数。空批次返回空 `Vec`。
-    ///
-    /// 先检查事务为 `Active`，再校验语句和处理空批次。与 [`Self::execute`]
-    /// 同一状态机语义：执行前进入 `Failed`，仅在全部
-    /// 成功后回到 `Active`；语句级错误释放连接但保持 `Failed`（可 `ROLLBACK`）。
-    /// 批内仍处于同一事务内——任一失败时调用方可回滚整批。
-    ///
-    /// # Errors
-    ///
-    /// 事务非 `Active`、批内含空 SQL、执行超时或任一语句失败时返回对应 [`PostgresError`]。
-    pub async fn execute_batch(
-        &mut self,
-        statements: &[PgStatement<'_>],
-    ) -> PostgresResult<Vec<u64>> {
-        self.ensure_active()?;
-        batch::validate_statements(statements)?;
-        if statements.is_empty() {
-            return Ok(Vec::new());
-        }
-        let guard = self.take_guard_after_validation()?;
-        let client: &tokio_postgres::Client = &**guard.object()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            batch::execute_all(client, statements),
-        )
-        .await
-        {
-            Ok(Ok(rows)) => {
-                self.client = Some(guard.release()?);
-                self.state = TxStatus::Active;
-                Ok(rows)
-            }
-            Ok(Err(error)) => {
-                self.client = Some(guard.release()?);
-                Err(error)
-            }
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres 事务 execute_batch 超时；连接已丢弃: {error}"
-            ))),
-        }
-    }
-
-    /// 批量参数化查询：同一事务连接上并发下发，返回与输入同序的行集。
-    /// 状态机语义与 [`Self::execute_batch`] 相同。
-    ///
-    /// # Errors
-    ///
-    /// 事务非 `Active`、批内含空 SQL、执行超时或任一语句失败时返回对应 [`PostgresError`]。
-    pub async fn query_batch(
-        &mut self,
-        statements: &[PgStatement<'_>],
-    ) -> PostgresResult<Vec<Vec<Row>>> {
-        self.ensure_active()?;
-        batch::validate_statements(statements)?;
-        if statements.is_empty() {
-            return Ok(Vec::new());
-        }
-        let guard = self.take_guard_after_validation()?;
-        let client: &tokio_postgres::Client = &**guard.object()?;
-        match tokio::time::timeout(self.operation_timeout, batch::query_all(client, statements))
-            .await
-        {
-            Ok(Ok(rows)) => {
-                self.client = Some(guard.release()?);
-                self.state = TxStatus::Active;
-                Ok(rows)
-            }
-            Ok(Err(error)) => {
-                self.client = Some(guard.release()?);
-                Err(error)
-            }
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres 事务 query_batch 超时；连接已丢弃: {error}"
-            ))),
-        }
-    }
-
+impl PgTransaction {
     /// 参数化查询（恰好一行）。
     ///
     /// # Errors
@@ -365,7 +297,9 @@ impl PgTransaction {
             ))),
         }
     }
+}
 
+impl PgTransaction {
     /// 提交事务。
     ///
     /// `COMMIT` 失败或超时时结果未知，连接一律脱池并返回 [`PostgresError::Connection`] /
