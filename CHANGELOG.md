@@ -8,6 +8,17 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
+### 新增
+
+- `Migrator::verify_read_only` 提供不创建历史表的只读校验入口，并补充迁移错误上下文。
+- 新增 PostgreSQL NUMERIC 二进制与文本无损编解码，以及时间戳边界校验。
+
+### 变更
+
+- 按职责拆分迁移与 wire 模块，更新 BeautifulRust lint 基线及 CI 模板。
+
 ## [0.2.0] - 2026-12-04
 
 ### 修正
