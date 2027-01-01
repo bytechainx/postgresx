@@ -313,19 +313,13 @@ mod tests {
     #[test]
     fn sqlstate_fk_is_invalid_backend() {
         assert_eq!(error_kind_from_sqlstate("23503"), ErrorKind::Invalid);
-        assert!(matches!(
-            error_from_sqlstate("23503", "fk"),
-            PostgresError::Backend(_)
-        ));
+        assert!(matches!(error_from_sqlstate("23503", "fk"), PostgresError::Backend(_)));
     }
 
     #[test]
     fn sqlstate_undefined_table_is_missing() {
         assert_eq!(error_kind_from_sqlstate("42P01"), ErrorKind::Missing);
-        assert!(matches!(
-            error_from_sqlstate("42P01", "missing"),
-            PostgresError::Missing(_)
-        ));
+        assert!(matches!(error_from_sqlstate("42P01", "missing"), PostgresError::Missing(_)));
     }
 
     #[test]
@@ -339,10 +333,7 @@ mod tests {
     #[test]
     fn sqlstate_connection_class_is_retryable() {
         for code in ["08000", "08006", "57P01", "53300", "55P03"] {
-            assert!(
-                error_from_sqlstate(code, "unavailable").is_retryable(),
-                "{code}"
-            );
+            assert!(error_from_sqlstate(code, "unavailable").is_retryable(), "{code}");
         }
     }
 

@@ -309,20 +309,9 @@ fn assert_coverage_complete() {
     let executed = cover::executed();
     let missing: Vec<&(&str, &str)> = declared.difference(&executed).collect();
     let ghost: Vec<&(&str, &str)> = executed.difference(&declared).collect();
-    assert!(
-        missing.is_empty(),
-        "以下 {} 条公开条目被声明却未执行：{missing:?}",
-        missing.len()
-    );
-    assert!(
-        ghost.is_empty(),
-        "以下 {} 条执行未登记在清单：{ghost:?}",
-        ghost.len()
-    );
-    #[expect(
-        clippy::print_stderr,
-        reason = "E2E 覆盖验收完成时向 stderr 输出汇总计数"
-    )]
+    assert!(missing.is_empty(), "以下 {} 条公开条目被声明却未执行：{missing:?}", missing.len());
+    assert!(ghost.is_empty(), "以下 {} 条执行未登记在清单：{ghost:?}", ghost.len());
+    #[expect(clippy::print_stderr, reason = "E2E 覆盖验收完成时向 stderr 输出汇总计数")]
     {
         eprintln!(
             "E2E 覆盖：{}/{} 条公开条目全部执行（postgresx）",
@@ -333,9 +322,7 @@ fn assert_coverage_complete() {
 }
 
 fn unique_suffix() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |delta| delta.as_nanos());
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |delta| delta.as_nanos());
     format!("{}_{}", std::process::id(), nanos)
 }
 
@@ -448,12 +435,7 @@ fn hit_offline_surface() {
     hit("fn", "SslMode::parse");
 
     hit("type", "TxStatus");
-    for status in [
-        TxStatus::Active,
-        TxStatus::Committed,
-        TxStatus::Failed,
-        TxStatus::RolledBack,
-    ] {
+    for status in [TxStatus::Active, TxStatus::Committed, TxStatus::Failed, TxStatus::RolledBack] {
         let _ = status.as_str();
         let _ = status.is_finished();
     }
@@ -464,22 +446,14 @@ fn hit_offline_surface() {
     hit("fn", "TxStatus::as_str");
     hit("fn", "TxStatus::is_finished");
 
-    let applied = AppliedMigration {
-        version: 1,
-        name: "a".into(),
-        checksum: "c".into(),
-    };
+    let applied = AppliedMigration { version: 1, name: "a".into(), checksum: "c".into() };
     hit("type", "AppliedMigration");
     let _ = (&applied.checksum, &applied.name, applied.version);
     hit("field", "AppliedMigration::checksum");
     hit("field", "AppliedMigration::name");
     hit("field", "AppliedMigration::version");
 
-    let mismatch = ChecksumMismatch {
-        version: 1,
-        expected: "e".into(),
-        actual: "a".into(),
-    };
+    let mismatch = ChecksumMismatch { version: 1, expected: "e".into(), actual: "a".into() };
     hit("type", "ChecksumMismatch");
     let _ = (mismatch.version, &mismatch.expected, &mismatch.actual);
     hit("field", "ChecksumMismatch::actual");
@@ -496,20 +470,11 @@ fn hit_offline_surface() {
     hit("field", "Migration::sql");
     hit("field", "Migration::version");
 
-    let dirty = AppliedMigration {
-        version: 1,
-        name: "e2e".into(),
-        checksum: "deadbeef".into(),
-    };
+    let dirty = AppliedMigration { version: 1, name: "e2e".into(), checksum: "deadbeef".into() };
     let status = MigrationStatus::compute(vec![dirty], std::slice::from_ref(&migration));
     hit("type", "MigrationStatus");
     hit("fn", "MigrationStatus::compute");
-    let _ = (
-        &status.applied,
-        &status.mismatches,
-        &status.pending,
-        &status.unknown_applied,
-    );
+    let _ = (&status.applied, &status.mismatches, &status.pending, &status.unknown_applied);
     hit("field", "MigrationStatus::applied");
     hit("field", "MigrationStatus::mismatches");
     hit("field", "MigrationStatus::pending");
@@ -521,9 +486,7 @@ fn hit_offline_surface() {
     assert!(ensure_boot_ok(&status).is_err());
     hit("fn", "ensure_boot_ok");
 
-    let retry = PgRetryConfig::new(3)
-        .without_jitter()
-        .with_deadline(Duration::from_secs(2));
+    let retry = PgRetryConfig::new(3).without_jitter().with_deadline(Duration::from_secs(2));
     hit("type", "PgRetryConfig");
     hit("fn", "PgRetryConfig::new");
     hit("fn", "PgRetryConfig::without_jitter");
@@ -588,11 +551,7 @@ fn hit_offline_surface() {
         assert!(value.starts_with("FOUNDATIONX_POSTGRESX_"));
         hit("const", id);
     }
-    let _ = (
-        MIGRATION_LOCK_KEY1,
-        MIGRATION_LOCK_KEY2,
-        SCHEMA_MIGRATIONS_TABLE,
-    );
+    let _ = (MIGRATION_LOCK_KEY1, MIGRATION_LOCK_KEY2, SCHEMA_MIGRATIONS_TABLE);
     hit("const", "MIGRATION_LOCK_KEY1");
     hit("const", "MIGRATION_LOCK_KEY2");
     hit("const", "SCHEMA_MIGRATIONS_TABLE");

@@ -34,10 +34,7 @@ pub struct PgConnection {
 impl PgConnection {
     /// 包装 deadpool 对象。
     pub(crate) fn new(client: Object, operation_timeout: Duration) -> Self {
-        Self {
-            client: Some(client),
-            operation_timeout,
-        }
+        Self { client: Some(client), operation_timeout }
     }
 
     fn discarded_connection() -> PostgresError {
@@ -45,10 +42,7 @@ impl PgConnection {
     }
 
     fn take_guard(&mut self) -> PostgresResult<PooledObjectGuard> {
-        self.client
-            .take()
-            .map(PooledObjectGuard::new)
-            .ok_or_else(Self::discarded_connection)
+        self.client.take().map(PooledObjectGuard::new).ok_or_else(Self::discarded_connection)
     }
 
     /// 参数化 `EXECUTE`，返回影响行数。
@@ -72,9 +66,9 @@ impl PgConnection {
                 self.client = Some(guard.release()?);
                 result.map_err(map_tokio_error)
             }
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres execute 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres execute 超时；连接已丢弃: {error}")))
+            }
         }
     }
 
@@ -89,19 +83,16 @@ impl PgConnection {
         params: &[&(dyn ToSql + Sync)],
     ) -> PostgresResult<Row> {
         let guard = self.take_guard()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            guard.object()?.query_one(sql, params),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, guard.object()?.query_one(sql, params))
+            .await
         {
             Ok(result) => {
                 self.client = Some(guard.release()?);
                 result.map_err(map_tokio_error)
             }
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres query_one 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres query_one 超时；连接已丢弃: {error}")))
+            }
         }
     }
 }
@@ -124,9 +115,9 @@ impl PgConnection {
                 self.client = Some(guard.release()?);
                 result.map_err(map_tokio_error)
             }
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres query 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres query 超时；连接已丢弃: {error}")))
+            }
         }
     }
 
@@ -141,19 +132,16 @@ impl PgConnection {
         params: &[&(dyn ToSql + Sync)],
     ) -> PostgresResult<Option<Row>> {
         let guard = self.take_guard()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            guard.object()?.query_opt(sql, params),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, guard.object()?.query_opt(sql, params))
+            .await
         {
             Ok(result) => {
                 self.client = Some(guard.release()?);
                 result.map_err(map_tokio_error)
             }
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres query_opt 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres query_opt 超时；连接已丢弃: {error}")))
+            }
         }
     }
 }
@@ -173,20 +161,15 @@ impl PgConnection {
         &mut self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<u64>> {
-        self.client
-            .as_ref()
-            .ok_or_else(Self::discarded_connection)?;
+        self.client.as_ref().ok_or_else(Self::discarded_connection)?;
         batch::validate_statements(statements)?;
         if statements.is_empty() {
             return Ok(Vec::new());
         }
         let guard = self.take_guard()?;
         let client: &tokio_postgres::Client = &**guard.object()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            batch::execute_all(client, statements),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, batch::execute_all(client, statements))
+            .await
         {
             Ok(result) => {
                 self.client = Some(guard.release()?);
@@ -208,9 +191,7 @@ impl PgConnection {
         &mut self,
         statements: &[PgStatement<'_>],
     ) -> PostgresResult<Vec<Vec<Row>>> {
-        self.client
-            .as_ref()
-            .ok_or_else(Self::discarded_connection)?;
+        self.client.as_ref().ok_or_else(Self::discarded_connection)?;
         batch::validate_statements(statements)?;
         if statements.is_empty() {
             return Ok(Vec::new());
@@ -242,9 +223,7 @@ impl PgConnection {
     /// 语句为空、载荷超限、连接已丢弃、操作超时或远端返回错误时返回对应 [`PostgresError`]。
     pub async fn copy_in_bytes(&mut self, statement: &str, data: &[u8]) -> PostgresResult<u64> {
         if statement.trim().is_empty() {
-            return Err(PostgresError::Config(
-                "COPY IN statement 不能为空".to_string(),
-            ));
+            return Err(PostgresError::Config("COPY IN statement 不能为空".to_string()));
         }
         if data.len() > DEFAULT_COPY_IN_MAX_BYTES {
             return Err(PostgresError::Config(format!(
@@ -257,11 +236,7 @@ impl PgConnection {
         let statement = statement.to_owned();
         let payload = Bytes::copy_from_slice(data);
         let future = async {
-            let sink = guard
-                .object()?
-                .copy_in(&statement)
-                .await
-                .map_err(map_tokio_error)?;
+            let sink = guard.object()?.copy_in(&statement).await.map_err(map_tokio_error)?;
             let mut sink = std::pin::pin!(sink);
             sink.send(payload).await.map_err(map_tokio_error)?;
             sink.finish().await.map_err(map_tokio_error)
@@ -272,9 +247,9 @@ impl PgConnection {
                 Ok(rows)
             }
             Ok(Err(error)) => Err(error),
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres COPY IN 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres COPY IN 超时；连接已丢弃: {error}")))
+            }
         }
     }
 }
@@ -294,23 +269,13 @@ impl PgConnection {
         max_bytes: usize,
     ) -> PostgresResult<Vec<u8>> {
         if statement.trim().is_empty() {
-            return Err(PostgresError::Config(
-                "COPY OUT statement 不能为空".to_string(),
-            ));
+            return Err(PostgresError::Config("COPY OUT statement 不能为空".to_string()));
         }
-        let limit = if max_bytes == 0 {
-            DEFAULT_COPY_OUT_MAX_BYTES
-        } else {
-            max_bytes
-        };
+        let limit = if max_bytes == 0 { DEFAULT_COPY_OUT_MAX_BYTES } else { max_bytes };
         let guard = self.take_guard()?;
         let statement = statement.to_owned();
         let future = async {
-            let stream = guard
-                .object()?
-                .copy_out(&statement)
-                .await
-                .map_err(map_tokio_error)?;
+            let stream = guard.object()?.copy_out(&statement).await.map_err(map_tokio_error)?;
             let mut stream = std::pin::pin!(stream);
             let mut out = Vec::new();
             while let Some(chunk) = stream.next().await {
@@ -330,9 +295,9 @@ impl PgConnection {
                 Ok(bytes)
             }
             Ok(Err(error)) => Err(error),
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres COPY OUT 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres COPY OUT 超时；连接已丢弃: {error}")))
+            }
         }
     }
 }
@@ -364,14 +329,8 @@ mod tests {
 
     #[tokio::test]
     async fn discarded_connection_rejects_empty_and_blank_batches() {
-        let mut conn = PgConnection {
-            client: None,
-            operation_timeout: Duration::from_secs(1),
-        };
-        let blank = [PgStatement {
-            sql: " ",
-            params: &[],
-        }];
+        let mut conn = PgConnection { client: None, operation_timeout: Duration::from_secs(1) };
+        let blank = [PgStatement { sql: " ", params: &[] }];
         for statements in [&blank[..0], &blank[..]] {
             assert!(matches!(
                 conn.execute_batch(statements).await,

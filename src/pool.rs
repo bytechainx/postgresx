@@ -161,9 +161,7 @@ impl PostgresPool {
 
     fn ensure_open(&self) -> PostgresResult<()> {
         if self.closed.load(Ordering::Acquire) {
-            Err(PostgresError::Connection(
-                "postgres 连接池已关闭".to_string(),
-            ))
+            Err(PostgresError::Connection("postgres 连接池已关闭".to_string()))
         } else {
             Ok(())
         }
@@ -396,11 +394,7 @@ impl PostgresPool {
         let mut conn = self.acquire().await?;
         let row = conn.query_one("SHOW server_version", &[]).await?;
         let server_version: String = row.try_get(0).map_err(map_tokio_error)?;
-        Ok(PostgresHealth {
-            server_version,
-            latency: started.elapsed(),
-            pool: self.stats(),
-        })
+        Ok(PostgresHealth { server_version, latency: started.elapsed(), pool: self.stats() })
     }
 
     /// 池统计快照。
@@ -452,10 +446,7 @@ mod tests {
     async fn acquire_rejects_zero_deadline() {
         let config = PostgresConfig::default();
         let pool = PostgresPool::new(config).expect("建池");
-        let error = pool
-            .acquire_with(Duration::ZERO)
-            .await
-            .expect_err("零 deadline");
+        let error = pool.acquire_with(Duration::ZERO).await.expect_err("零 deadline");
         assert!(matches!(error, PostgresError::Config(_)));
     }
 
@@ -506,45 +497,21 @@ mod tests {
     async fn closed_pool_rejects_batch_operations() {
         let pool = PostgresPool::new(PostgresConfig::default()).expect("建池");
         pool.close();
-        let stmts = [PgStatement {
-            sql: "SELECT 1",
-            params: &[],
-        }];
+        let stmts = [PgStatement { sql: "SELECT 1", params: &[] }];
 
-        assert!(matches!(
-            pool.execute_batch(&[]).await,
-            Err(PostgresError::Connection(_))
-        ));
-        assert!(matches!(
-            pool.query_batch(&[]).await,
-            Err(PostgresError::Connection(_))
-        ));
-        assert!(matches!(
-            pool.execute_batch(&stmts).await,
-            Err(PostgresError::Connection(_))
-        ));
-        assert!(matches!(
-            pool.query_batch(&stmts).await,
-            Err(PostgresError::Connection(_))
-        ));
+        assert!(matches!(pool.execute_batch(&[]).await, Err(PostgresError::Connection(_))));
+        assert!(matches!(pool.query_batch(&[]).await, Err(PostgresError::Connection(_))));
+        assert!(matches!(pool.execute_batch(&stmts).await, Err(PostgresError::Connection(_))));
+        assert!(matches!(pool.query_batch(&stmts).await, Err(PostgresError::Connection(_))));
     }
 
     #[tokio::test]
     async fn closed_pool_takes_precedence_over_blank_batch_sql() {
         let pool = PostgresPool::new(PostgresConfig::default()).expect("建池");
         pool.close();
-        let blank = [PgStatement {
-            sql: " ",
-            params: &[],
-        }];
-        assert!(matches!(
-            pool.execute_batch(&blank).await,
-            Err(PostgresError::Connection(_))
-        ));
-        assert!(matches!(
-            pool.query_batch(&blank).await,
-            Err(PostgresError::Connection(_))
-        ));
+        let blank = [PgStatement { sql: " ", params: &[] }];
+        assert!(matches!(pool.execute_batch(&blank).await, Err(PostgresError::Connection(_))));
+        assert!(matches!(pool.query_batch(&blank).await, Err(PostgresError::Connection(_))));
     }
 
     #[tokio::test]
@@ -560,28 +527,14 @@ mod tests {
     #[tokio::test]
     async fn empty_sql_in_batch_rejected_before_io() {
         let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
-        let stmts = [
-            PgStatement {
-                sql: "SELECT 1",
-                params: &[],
-            },
-            PgStatement {
-                sql: "   ",
-                params: &[],
-            },
-        ];
+        let stmts =
+            [PgStatement { sql: "SELECT 1", params: &[] }, PgStatement { sql: "   ", params: &[] }];
 
-        let exec_err = pool
-            .execute_batch(&stmts)
-            .await
-            .expect_err("空 sql 应在 I/O 前拒绝");
+        let exec_err = pool.execute_batch(&stmts).await.expect_err("空 sql 应在 I/O 前拒绝");
         assert!(matches!(exec_err, PostgresError::Config(_)));
         assert!(exec_err.to_string().contains("#1"));
 
-        let query_err = pool
-            .query_batch(&stmts)
-            .await
-            .expect_err("空 sql 应在 I/O 前拒绝");
+        let query_err = pool.query_batch(&stmts).await.expect_err("空 sql 应在 I/O 前拒绝");
         assert!(matches!(query_err, PostgresError::Config(_)));
         assert!(query_err.to_string().contains("#1"));
     }
@@ -589,10 +542,7 @@ mod tests {
     #[tokio::test]
     async fn non_empty_batch_on_unreachable_pool_returns_error() {
         let pool = PostgresPool::new(unreachable_pool_config()).expect("建池");
-        let stmts = [PgStatement {
-            sql: "SELECT $1::BIGINT",
-            params: &[&1_i64],
-        }];
+        let stmts = [PgStatement { sql: "SELECT $1::BIGINT", params: &[&1_i64] }];
 
         let exec_err = tokio::time::timeout(Duration::from_secs(5), pool.execute_batch(&stmts))
             .await

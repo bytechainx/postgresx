@@ -191,9 +191,6 @@ mod unit_smoke {
         let _ = build_client_config().expect("rustls client config");
 
         let retry = PgRetryConfig::fixed(1, std::time::Duration::ZERO);
-        assert_eq!(
-            with_retry_sync(&retry, "smoke", || Ok(1_i32)).expect("重试"),
-            1
-        );
+        assert_eq!(with_retry_sync(&retry, "smoke", || Ok(1_i32)).expect("重试"), 1);
     }
 }

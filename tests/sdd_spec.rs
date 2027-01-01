@@ -95,26 +95,14 @@ async fn assert_security_conventions() {
     let mut config = PostgresConfig::default();
     config.port = 1;
     let pool = PostgresPool::new(config).expect("离线建池");
-    assert_eq!(
-        pool.execute_batch(&[]).await.expect("空写批次"),
-        Vec::<u64>::new()
-    );
+    assert_eq!(pool.execute_batch(&[]).await.expect("空写批次"), Vec::<u64>::new());
     assert!(pool.query_batch(&[]).await.expect("空读批次").is_empty());
 
     let statements = [
-        PgStatement {
-            sql: "SELECT $1::BIGINT",
-            params: &[&1_i64],
-        },
-        PgStatement {
-            sql: " ",
-            params: &[],
-        },
+        PgStatement { sql: "SELECT $1::BIGINT", params: &[&1_i64] },
+        PgStatement { sql: " ", params: &[] },
     ];
-    let write_error = pool
-        .execute_batch(&statements)
-        .await
-        .expect_err("拒绝空 SQL");
+    let write_error = pool.execute_batch(&statements).await.expect_err("拒绝空 SQL");
     let read_error = pool.query_batch(&statements).await.expect_err("拒绝空 SQL");
     for error in [write_error, read_error] {
         assert!(matches!(error, PostgresError::Config(_)));
@@ -178,16 +166,8 @@ fn assert_migration_failure_handling() {
     // verify 只校验不执行：mismatch / 未知版本令启动 fail-closed。
     let plan = vec![Migration::new(1, "a", "CREATE TABLE a (id int);").expect("迁移")];
     let applied = vec![
-        AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: "deadbeef".into(),
-        },
-        AppliedMigration {
-            version: 9,
-            name: "orphan".into(),
-            checksum: "x".into(),
-        },
+        AppliedMigration { version: 1, name: "a".into(), checksum: "deadbeef".into() },
+        AppliedMigration { version: 9, name: "orphan".into(), checksum: "x".into() },
     ];
     let status = MigrationStatus::compute(applied, &plan);
     assert!(!status.is_boot_ok());

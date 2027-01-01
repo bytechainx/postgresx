@@ -40,14 +40,8 @@ password = "smuggled-secret"
     assert!(matches!(error, PostgresError::Config(_)));
     // 密码永不进入日志：错误消息不得包含出错源码行里的凭据取值。
     let rendered = error.to_string();
-    assert!(
-        !rendered.contains("smuggled-secret"),
-        "错误消息回显了凭据: {rendered}"
-    );
-    assert!(
-        !rendered.contains("password ="),
-        "错误消息回显了配置源码行: {rendered}"
-    );
+    assert!(!rendered.contains("smuggled-secret"), "错误消息回显了凭据: {rendered}");
+    assert!(!rendered.contains("password ="), "错误消息回显了配置源码行: {rendered}");
 
     // 去掉凭据键后同一份 TOML 正常解析：拒绝来自 `password` 键本身，
     // 且 TOML 通道无法把密码注入配置（密码只能经 env / URL / builder）。
@@ -71,10 +65,7 @@ fn url_ipv6_trailing_junk_rejected() {
         "postgres://u@[::1/db",
         "postgres://host:notaport/db",
     ] {
-        assert!(
-            PostgresConfig::from_url(bad).is_err(),
-            "畸形 URL 必须拒绝: {bad}"
-        );
+        assert!(PostgresConfig::from_url(bad).is_err(), "畸形 URL 必须拒绝: {bad}");
     }
     let ok = PostgresConfig::from_url("postgres://u@[::1]:6543/db").expect("合法 IPv6");
     assert_eq!(ok.host, "::1");
@@ -116,10 +107,7 @@ fn migration_name_length_boundary() {
 fn unknown_sqlstate_never_retryable() {
     for code in ["", "99999", "ZZZZZ", "abc", "XX000"] {
         let kind = error_kind_from_sqlstate(code);
-        assert!(
-            matches!(kind, ErrorKind::Internal),
-            "{code} 应为 Internal，实际 {kind:?}"
-        );
+        assert!(matches!(kind, ErrorKind::Internal), "{code} 应为 Internal，实际 {kind:?}");
         assert!(!error_from_sqlstate(code, "unknown").is_retryable());
     }
 }
@@ -194,21 +182,15 @@ async fn double_close_is_idempotent() {
 #[test]
 fn checksum_sensitive_to_invisible_chars() {
     let base = Migration::new(1, "a", "CREATE TABLE t (id int);").expect("迁移");
-    for variant in [
-        "CREATE TABLE t (id int); ",
-        "CREATE TABLE t (id int);\n",
-        "CREATE  TABLE t (id int);",
-    ] {
+    for variant in
+        ["CREATE TABLE t (id int); ", "CREATE TABLE t (id int);\n", "CREATE  TABLE t (id int);"]
+    {
         let other = Migration::new(1, "a", variant).expect("迁移");
         assert_ne!(base.checksum(), other.checksum(), "变体={variant:?}");
     }
     // 同步状态与 mismatch 判定与 checksum 一致。
     let status = MigrationStatus::compute(
-        vec![AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: base.checksum(),
-        }],
+        vec![AppliedMigration { version: 1, name: "a".into(), checksum: base.checksum() }],
         std::slice::from_ref(&base),
     );
     assert!(status.is_clean());

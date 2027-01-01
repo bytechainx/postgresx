@@ -35,10 +35,7 @@ async fn ping_unreachable_address_returns_error() {
         Ok(Err(error)) => {
             assert!(error.is_retryable(), "连接类失败应可重试: {error}");
             assert!(
-                matches!(
-                    error,
-                    PostgresError::Connection(_) | PostgresError::Timeout(_)
-                ),
+                matches!(error, PostgresError::Connection(_) | PostgresError::Timeout(_)),
                 "分类应为连接失败或超时: {error}"
             );
         }
@@ -60,11 +57,9 @@ async fn health_check_unreachable_address_returns_error() {
 
 #[tokio::test]
 async fn connect_unreachable_address_returns_error() {
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(5),
-        PostgresPool::connect(unreachable_config()),
-    )
-    .await;
+    let outcome =
+        tokio::time::timeout(Duration::from_secs(5), PostgresPool::connect(unreachable_config()))
+            .await;
     match outcome {
         Ok(Err(error)) => assert!(error.is_retryable(), "connect 失败应可重试: {error}"),
         Ok(Ok(_)) => panic!("不可达地址不应连接成功"),
@@ -91,33 +86,14 @@ async fn execute_on_unreachable_pool_returns_error() {
 async fn batch_operations_on_unreachable_pool_respect_pre_io_contract() {
     let pool = PostgresPool::new(unreachable_config()).expect("建池不联网");
 
-    assert_eq!(
-        pool.execute_batch(&[]).await.expect("空批次应为 no-op"),
-        Vec::<u64>::new()
-    );
-    assert!(pool
-        .query_batch(&[])
-        .await
-        .expect("空批次应为 no-op")
-        .is_empty());
+    assert_eq!(pool.execute_batch(&[]).await.expect("空批次应为 no-op"), Vec::<u64>::new());
+    assert!(pool.query_batch(&[]).await.expect("空批次应为 no-op").is_empty());
 
-    let bad = [PgStatement {
-        sql: "  ",
-        params: &[],
-    }];
-    assert!(matches!(
-        pool.execute_batch(&bad).await,
-        Err(PostgresError::Config(_))
-    ));
-    assert!(matches!(
-        pool.query_batch(&bad).await,
-        Err(PostgresError::Config(_))
-    ));
+    let bad = [PgStatement { sql: "  ", params: &[] }];
+    assert!(matches!(pool.execute_batch(&bad).await, Err(PostgresError::Config(_))));
+    assert!(matches!(pool.query_batch(&bad).await, Err(PostgresError::Config(_))));
 
-    let valid = [PgStatement {
-        sql: "SELECT $1::BIGINT",
-        params: &[&1_i64],
-    }];
+    let valid = [PgStatement { sql: "SELECT $1::BIGINT", params: &[&1_i64] }];
     let exec_err = tokio::time::timeout(Duration::from_secs(5), pool.execute_batch(&valid))
         .await
         .expect("execute_batch 必须受内部截止时间约束")
@@ -128,8 +104,5 @@ async fn batch_operations_on_unreachable_pool_respect_pre_io_contract() {
         .await
         .expect("query_batch 必须受内部截止时间约束")
         .expect_err("不可达地址必须返回错误");
-    assert!(
-        query_err.is_retryable(),
-        "批量查询失败应可重试: {query_err}"
-    );
+    assert!(query_err.is_retryable(), "批量查询失败应可重试: {query_err}");
 }

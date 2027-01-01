@@ -21,10 +21,7 @@ const NON_TRANSACTIONAL_DDL: &[(&str, &str)] = &[
     ("CREATE INDEX CONCURRENTLY", "CREATE INDEX CONCURRENTLY"),
     ("DROP INDEX CONCURRENTLY", "DROP INDEX CONCURRENTLY"),
     ("REINDEX CONCURRENTLY", "REINDEX CONCURRENTLY"),
-    (
-        "REFRESH MATERIALIZED VIEW CONCURRENTLY",
-        "REFRESH MATERIALIZED VIEW CONCURRENTLY",
-    ),
+    ("REFRESH MATERIALIZED VIEW CONCURRENTLY", "REFRESH MATERIALIZED VIEW CONCURRENTLY"),
     ("CREATE DATABASE", "CREATE DATABASE"),
     ("VACUUM", "VACUUM"),
     ("CLUSTER ", "CLUSTER"),
@@ -62,10 +59,7 @@ fn decide_locked_apply(
 
 fn non_transactional_ddl_reason(sql: &str) -> Option<&'static str> {
     let upper = sql.to_ascii_uppercase();
-    NON_TRANSACTIONAL_DDL
-        .iter()
-        .find(|(needle, _)| upper.contains(needle))
-        .map(|(_, label)| *label)
+    NON_TRANSACTIONAL_DDL.iter().find(|(needle, _)| upper.contains(needle)).map(|(_, label)| *label)
 }
 
 /// 单条 pending：事务内 `pg_advisory_xact_lock` → 重读版本 → DDL + 历史 → commit。
@@ -109,26 +103,21 @@ async fn apply_one_under_xact_lock(
     tx: &mut PgTransaction,
     migration: &Migration,
 ) -> PostgresResult<bool> {
-    tx.execute(
-        ADVISORY_XACT_LOCK_SQL,
-        &[&MIGRATION_LOCK_KEY1, &MIGRATION_LOCK_KEY2],
-    )
-    .await
-    .map_err(|error| {
-        error.context_message(&format!(
-            "phase=apply_advisory_lock version={} name={}",
-            migration.version, migration.name
-        ))
-    })?;
-
-    let existing = load_applied_version(tx, migration.version)
+    tx.execute(ADVISORY_XACT_LOCK_SQL, &[&MIGRATION_LOCK_KEY1, &MIGRATION_LOCK_KEY2])
         .await
         .map_err(|error| {
             error.context_message(&format!(
-                "phase=apply_check_version version={} name={}",
+                "phase=apply_advisory_lock version={} name={}",
                 migration.version, migration.name
             ))
         })?;
+
+    let existing = load_applied_version(tx, migration.version).await.map_err(|error| {
+        error.context_message(&format!(
+            "phase=apply_check_version version={} name={}",
+            migration.version, migration.name
+        ))
+    })?;
     match decide_locked_apply(migration, existing.as_ref())? {
         LockedApplyAction::Skip => Ok(false),
         LockedApplyAction::Apply => {
@@ -150,11 +139,7 @@ async fn load_applied_version(
             let version: i64 = row.try_get(0).map_err(map_tokio_error)?;
             let name: String = row.try_get(1).map_err(map_tokio_error)?;
             let checksum: String = row.try_get(2).map_err(map_tokio_error)?;
-            Ok(Some(AppliedMigration {
-                version,
-                name,
-                checksum,
-            }))
+            Ok(Some(AppliedMigration { version, name, checksum }))
         }
     }
 }
@@ -184,14 +169,14 @@ async fn apply_migration_in_tx(
     let insert = format!(
         "INSERT INTO {SCHEMA_MIGRATIONS_TABLE} (version, name, checksum) VALUES ($1, $2, $3)"
     );
-    tx.execute(&insert, &[&migration.version, &migration.name, &checksum])
-        .await
-        .map_err(|error| {
+    tx.execute(&insert, &[&migration.version, &migration.name, &checksum]).await.map_err(
+        |error| {
             error.context_message(&format!(
                 "phase=apply_record_history version={} name={} table={SCHEMA_MIGRATIONS_TABLE}",
                 migration.version, migration.name
             ))
-        })?;
+        },
+    )?;
     Ok(())
 }
 
@@ -213,24 +198,14 @@ mod tests {
     #[test]
     fn locked_apply_decisions() {
         let migration = Migration::new(1, "a", "CREATE TABLE t (id int);").expect("迁移");
-        assert_eq!(
-            decide_locked_apply(&migration, None).expect("apply"),
-            LockedApplyAction::Apply
-        );
-        let matching = AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: migration.checksum(),
-        };
+        assert_eq!(decide_locked_apply(&migration, None).expect("apply"), LockedApplyAction::Apply);
+        let matching =
+            AppliedMigration { version: 1, name: "a".into(), checksum: migration.checksum() };
         assert_eq!(
             decide_locked_apply(&migration, Some(&matching)).expect("skip"),
             LockedApplyAction::Skip
         );
-        let stale = AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: "deadbeef".into(),
-        };
+        let stale = AppliedMigration { version: 1, name: "a".into(), checksum: "deadbeef".into() };
         let error = decide_locked_apply(&migration, Some(&stale)).expect_err("mismatch");
         assert!(matches!(error, PostgresError::Conflict(_)));
         let msg = error.to_string();

@@ -50,12 +50,10 @@ pub(super) fn parse_url(url: &str) -> PostgresResult<PostgresConfig> {
 }
 
 fn split_url(url: &str) -> PostgresResult<UrlParts> {
-    let rest = url
-        .strip_prefix("postgres://")
-        .or_else(|| url.strip_prefix("postgresql://"))
-        .ok_or_else(|| {
-            PostgresError::Config("URL 必须以 postgres:// 或 postgresql:// 开头".to_string())
-        })?;
+    let rest =
+        url.strip_prefix("postgres://").or_else(|| url.strip_prefix("postgresql://")).ok_or_else(
+            || PostgresError::Config("URL 必须以 postgres:// 或 postgresql:// 开头".to_string()),
+        )?;
 
     let (authority, tail) = match rest.find('/') {
         Some(index) => (&rest[..index], &rest[index + 1..]),
@@ -85,11 +83,9 @@ fn split_userinfo(authority: &str) -> (String, String, &str) {
             let userinfo = &authority[..index];
             let hostport = &authority[index + 1..];
             match userinfo.find(':') {
-                Some(colon) => (
-                    userinfo[..colon].to_owned(),
-                    userinfo[colon + 1..].to_owned(),
-                    hostport,
-                ),
+                Some(colon) => {
+                    (userinfo[..colon].to_owned(), userinfo[colon + 1..].to_owned(), hostport)
+                }
                 None => (userinfo.to_owned(), String::new(), hostport),
             }
         }
@@ -123,8 +119,7 @@ fn parse_url_port(raw: &str) -> PostgresResult<u16> {
     if raw.is_empty() {
         return Ok(DEFAULT_PORT);
     }
-    raw.parse::<u16>()
-        .map_err(|_| PostgresError::Config(format!("URL 端口不是合法 u16: `{raw}`")))
+    raw.parse::<u16>().map_err(|_| PostgresError::Config(format!("URL 端口不是合法 u16: `{raw}`")))
 }
 
 fn parse_query(query: &str) -> PostgresResult<Vec<(String, String)>> {

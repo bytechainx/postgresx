@@ -141,9 +141,8 @@ fn sync_retry_helper_is_callable() {
 #[tokio::test]
 async fn async_retry_helpers_are_callable() {
     let config = PgRetryConfig::fixed(3, Duration::ZERO).without_jitter();
-    let value = with_retry_async(&config, "surface", || async { Ok(11_u8) })
-        .await
-        .expect("异步重试包装");
+    let value =
+        with_retry_async(&config, "surface", || async { Ok(11_u8) }).await.expect("异步重试包装");
     assert_eq!(value, 11);
     let value = with_retry_async_no_wait(&config, "surface", || async { Ok(13_u8) })
         .await
@@ -207,15 +206,10 @@ fn batch_api_surface_is_accessible() {
 
     let param = 1_i64;
     let params: [&(dyn ToSql + Sync); 1] = [&param];
-    let stmt = PgStatement {
-        sql: "SELECT $1",
-        params: &params,
-    };
+    let stmt = PgStatement { sql: "SELECT $1", params: &params };
     let copied = stmt;
     assert_eq!(copied.sql, "SELECT $1");
     assert_eq!(copied.params.len(), 1);
 
-    let _ = (
-        pool_exec, pool_query, conn_exec, conn_query, tx_exec, tx_query,
-    );
+    let _ = (pool_exec, pool_query, conn_exec, conn_query, tx_exec, tx_query);
 }

@@ -42,12 +42,7 @@ impl MigrationStatus {
             .map(|row| row.version)
             .collect();
 
-        Self {
-            applied,
-            pending,
-            mismatches,
-            unknown_applied,
-        }
+        Self { applied, pending, mismatches, unknown_applied }
     }
 
     /// 是否完全同步：无 mismatch、无未知版本、无 pending。
@@ -76,16 +71,10 @@ fn format_mismatch_details(
                 .find(|m| m.version == mm.version)
                 .map(|m| m.name.as_str())
                 .or_else(|| {
-                    applied
-                        .iter()
-                        .find(|a| a.version == mm.version)
-                        .map(|a| a.name.as_str())
+                    applied.iter().find(|a| a.version == mm.version).map(|a| a.name.as_str())
                 })
                 .unwrap_or("unknown");
-            format!(
-                "v{} ({name}) expected={} actual={}",
-                mm.version, mm.expected, mm.actual
-            )
+            format!("v{} ({name}) expected={} actual={}", mm.version, mm.expected, mm.actual)
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -149,10 +138,7 @@ pub fn ensure_boot_ok(status: &MigrationStatus) -> PostgresResult<()> {
                 format_unknown_details(&status.unknown_applied, &status.applied)
             ));
         }
-        Err(PostgresError::Conflict(format!(
-            "migration 启动校验失败: {}",
-            reasons.join("; ")
-        )))
+        Err(PostgresError::Conflict(format!("migration 启动校验失败: {}", reasons.join("; "))))
     }
 }
 
@@ -170,16 +156,8 @@ mod tests {
             Migration::new(2, "b", "CREATE TABLE b (id int);").expect("迁移"),
         ];
         let applied = vec![
-            AppliedMigration {
-                version: 1,
-                name: "a".into(),
-                checksum: "deadbeef".into(),
-            },
-            AppliedMigration {
-                version: 99,
-                name: "orphan".into(),
-                checksum: "x".into(),
-            },
+            AppliedMigration { version: 1, name: "a".into(), checksum: "deadbeef".into() },
+            AppliedMigration { version: 99, name: "orphan".into(), checksum: "x".into() },
         ];
         let status = MigrationStatus::compute(applied, &plan);
         assert_eq!(status.mismatches.len(), 1);
@@ -193,11 +171,8 @@ mod tests {
     #[test]
     fn compute_clean_when_synced() {
         let plan = vec![Migration::new(1, "a", "CREATE TABLE a (id int);").expect("迁移")];
-        let applied = vec![AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: plan[0].checksum(),
-        }];
+        let applied =
+            vec![AppliedMigration { version: 1, name: "a".into(), checksum: plan[0].checksum() }];
         let status = MigrationStatus::compute(applied, &plan);
         assert!(status.is_clean());
         assert!(status.is_boot_ok());

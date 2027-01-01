@@ -44,9 +44,7 @@ impl std::fmt::Debug for PgStatement<'_> {
 pub(crate) fn validate_statements(statements: &[PgStatement<'_>]) -> PostgresResult<()> {
     for (index, statement) in statements.iter().enumerate() {
         if statement.sql.trim().is_empty() {
-            return Err(PostgresError::Config(format!(
-                "批量语句 #{index} 的 sql 不能为空"
-            )));
+            return Err(PostgresError::Config(format!("批量语句 #{index} 的 sql 不能为空")));
         }
     }
     Ok(())
@@ -60,9 +58,8 @@ pub(crate) async fn execute_all(
     client: &Client,
     statements: &[PgStatement<'_>],
 ) -> PostgresResult<Vec<u64>> {
-    let futures = statements
-        .iter()
-        .map(|statement| client.execute(statement.sql, statement.params));
+    let futures =
+        statements.iter().map(|statement| client.execute(statement.sql, statement.params));
     try_join_all(futures).await.map_err(map_tokio_error)
 }
 
@@ -71,9 +68,7 @@ pub(crate) async fn query_all(
     client: &Client,
     statements: &[PgStatement<'_>],
 ) -> PostgresResult<Vec<Vec<Row>>> {
-    let futures = statements
-        .iter()
-        .map(|statement| client.query(statement.sql, statement.params));
+    let futures = statements.iter().map(|statement| client.query(statement.sql, statement.params));
     try_join_all(futures).await.map_err(map_tokio_error)
 }
 
@@ -83,16 +78,8 @@ mod tests {
 
     #[test]
     fn empty_sql_in_batch_is_rejected_before_io() {
-        let statements = [
-            PgStatement {
-                sql: "SELECT 1",
-                params: &[],
-            },
-            PgStatement {
-                sql: "   ",
-                params: &[],
-            },
-        ];
+        let statements =
+            [PgStatement { sql: "SELECT 1", params: &[] }, PgStatement { sql: "   ", params: &[] }];
         let error = validate_statements(&statements).expect_err("空 sql 必须拒绝");
         assert!(matches!(error, PostgresError::Config(_)));
         assert!(error.to_string().contains("#1"));

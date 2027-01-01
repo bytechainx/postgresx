@@ -32,10 +32,7 @@ const PEM_FILE_MAX_BYTES: u64 = 1024 * 1024;
 const CHANNEL_BINDING_ENABLED: bool = false;
 
 // 编译期锚定：禁止静默改写该常量却没有实现。
-const _: () = assert!(
-    !CHANNEL_BINDING_ENABLED,
-    "SCRAM-PLUS / channel binding 未实现"
-);
+const _: () = assert!(!CHANNEL_BINDING_ENABLED, "SCRAM-PLUS / channel binding 未实现");
 
 /// 确保 rustls 进程级默认 crypto provider（ring）已安装。
 fn ensure_crypto_provider() {
@@ -115,14 +112,10 @@ fn read_pem_file(path: &Path, label: &str) -> PostgresResult<std::io::BufReader<
         PostgresError::Config(format!("postgresx: 无法检查{label}文件: {error}"))
     })?;
     if !metadata.is_file() {
-        return Err(PostgresError::Config(format!(
-            "postgresx: {label}路径必须是普通文件"
-        )));
+        return Err(PostgresError::Config(format!("postgresx: {label}路径必须是普通文件")));
     }
     if metadata.len() > PEM_FILE_MAX_BYTES {
-        return Err(PostgresError::Config(format!(
-            "postgresx: {label}文件不得超过 1 MiB"
-        )));
+        return Err(PostgresError::Config(format!("postgresx: {label}文件不得超过 1 MiB")));
     }
     let file = std::fs::File::open(path)
         .map_err(|error| PostgresError::Config(format!("postgresx: 无法读取{label}: {error}")))?;
@@ -133,15 +126,12 @@ fn load_client_certs(
     path: &Path,
 ) -> PostgresResult<Vec<rustls_pki_types::CertificateDer<'static>>> {
     let mut reader = read_pem_file(path, "客户端证书")?;
-    let certs = rustls_pemfile::certs(&mut reader)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
+    let certs =
+        rustls_pemfile::certs(&mut reader).collect::<Result<Vec<_>, _>>().map_err(|error| {
             PostgresError::Config(format!("postgresx: 客户端证书 PEM 解析失败: {error}"))
         })?;
     if certs.is_empty() {
-        return Err(PostgresError::Config(
-            "postgresx: 客户端证书文件中没有证书".to_string(),
-        ));
+        return Err(PostgresError::Config("postgresx: 客户端证书文件中没有证书".to_string()));
     }
     Ok(certs)
 }
@@ -159,15 +149,12 @@ fn load_client_private_key(
 
 fn load_extra_ca_pem(path: &Path, roots: &mut rustls::RootCertStore) -> PostgresResult<()> {
     let mut reader = read_pem_file(path, "TLS CA ")?;
-    let certificates = rustls_pemfile::certs(&mut reader)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
+    let certificates =
+        rustls_pemfile::certs(&mut reader).collect::<Result<Vec<_>, _>>().map_err(|error| {
             PostgresError::Config(format!("postgresx: TLS CA PEM 解析失败: {error}"))
         })?;
     if certificates.is_empty() {
-        return Err(PostgresError::Config(
-            "postgresx: TLS CA 文件中没有证书".to_string(),
-        ));
+        return Err(PostgresError::Config("postgresx: TLS CA 文件中没有证书".to_string()));
     }
     for certificate in certificates {
         roots.add(certificate).map_err(|error| {
@@ -199,9 +186,7 @@ impl MakeRustlsConnect {
     ///
     /// 额外 CA 文件读取或解析失败时返回 [`PostgresError::Config`]。
     pub fn with_webpki_and_ca(extra_ca_pem: Option<&Path>) -> PostgresResult<Self> {
-        Ok(Self::from_config(build_client_config_with_ca(
-            extra_ca_pem,
-        )?))
+        Ok(Self::from_config(build_client_config_with_ca(extra_ca_pem)?))
     }
 
     /// webpki + 系统根 + 可选 CA + 可选 mTLS 客户端身份。
@@ -234,9 +219,7 @@ impl MakeRustlsConnect {
     #[must_use]
     pub fn from_config(config: ClientConfig) -> Self {
         ensure_crypto_provider();
-        Self {
-            connector: TlsConnector::from(Arc::new(config)),
-        }
+        Self { connector: TlsConnector::from(Arc::new(config)) }
     }
 
     /// 为指定域名构造一次 [`RustlsConnect`]（SNI / 证书校验名）。
@@ -247,10 +230,7 @@ impl MakeRustlsConnect {
     pub fn for_domain(&self, domain: &str) -> PostgresResult<RustlsConnect> {
         let server_name = ServerName::try_from(domain.to_owned())
             .map_err(|_| PostgresError::Config(format!("非法 TLS 域名（SNI）: {domain}")))?;
-        Ok(RustlsConnect {
-            connector: self.connector.clone(),
-            domain: server_name,
-        })
+        Ok(RustlsConnect { connector: self.connector.clone(), domain: server_name })
     }
 
     /// 诊断辅助：是否提供了额外 CA 路径（不暴露任何密钥材料）。
