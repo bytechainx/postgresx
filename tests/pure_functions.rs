@@ -98,26 +98,11 @@ fn postgres_error_mapping_and_retryability() {
         assert!(!error.is_retryable(), "{code} 不应重试: {error}");
     }
 
-    assert!(matches!(
-        error_from_sqlstate("23505", "dup"),
-        PostgresError::Conflict(_)
-    ));
-    assert!(matches!(
-        error_from_sqlstate("42P01", "missing"),
-        PostgresError::Missing(_)
-    ));
-    assert!(matches!(
-        error_from_sqlstate("40001", "serialize"),
-        PostgresError::Serialization(_)
-    ));
-    assert!(matches!(
-        error_from_sqlstate("08006", "conn"),
-        PostgresError::Connection(_)
-    ));
-    assert!(matches!(
-        error_from_sqlstate("42601", "syntax"),
-        PostgresError::Backend(_)
-    ));
+    assert!(matches!(error_from_sqlstate("23505", "dup"), PostgresError::Conflict(_)));
+    assert!(matches!(error_from_sqlstate("42P01", "missing"), PostgresError::Missing(_)));
+    assert!(matches!(error_from_sqlstate("40001", "serialize"), PostgresError::Serialization(_)));
+    assert!(matches!(error_from_sqlstate("08006", "conn"), PostgresError::Connection(_)));
+    assert!(matches!(error_from_sqlstate("42601", "syntax"), PostgresError::Backend(_)));
 
     // 分类本地错误的重试语义
     assert!(!PostgresError::Config("x".into()).is_retryable());
@@ -131,12 +116,7 @@ fn postgres_error_mapping_and_retryability() {
 #[test]
 fn tx_status_state_machine() {
     // 四种状态互不相等
-    let states = [
-        TxStatus::Active,
-        TxStatus::Committed,
-        TxStatus::RolledBack,
-        TxStatus::Failed,
-    ];
+    let states = [TxStatus::Active, TxStatus::Committed, TxStatus::RolledBack, TxStatus::Failed];
     for (index, left) in states.iter().enumerate() {
         for (other_index, right) in states.iter().enumerate() {
             assert_eq!(index == other_index, left == right);
@@ -187,11 +167,8 @@ fn migration_status_detects_checksum_mismatch_and_unknown_versions() {
         Migration::new(1, "a", "CREATE TABLE a (id int);").expect("迁移"),
         Migration::new(2, "b", "CREATE TABLE b (id int);").expect("迁移"),
     ];
-    let synced = vec![AppliedMigration {
-        version: 1,
-        name: "a".into(),
-        checksum: plan[0].checksum(),
-    }];
+    let synced =
+        vec![AppliedMigration { version: 1, name: "a".into(), checksum: plan[0].checksum() }];
 
     let status = MigrationStatus::compute(synced.clone(), &plan);
     assert_eq!(status.mismatches, Vec::new());
@@ -218,32 +195,16 @@ fn migration_status_detects_checksum_mismatch_and_unknown_versions() {
     assert!(error.to_string().contains("mismatches"));
 
     let orphan = vec![
-        AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: plan[0].checksum(),
-        },
-        AppliedMigration {
-            version: 99,
-            name: "orphan".into(),
-            checksum: "x".into(),
-        },
+        AppliedMigration { version: 1, name: "a".into(), checksum: plan[0].checksum() },
+        AppliedMigration { version: 99, name: "orphan".into(), checksum: "x".into() },
     ];
     let status = MigrationStatus::compute(orphan, &plan);
     assert_eq!(status.unknown_applied, vec![99]);
     assert!(!status.is_boot_ok());
 
     let complete = vec![
-        AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: plan[0].checksum(),
-        },
-        AppliedMigration {
-            version: 2,
-            name: "b".into(),
-            checksum: plan[1].checksum(),
-        },
+        AppliedMigration { version: 1, name: "a".into(), checksum: plan[0].checksum() },
+        AppliedMigration { version: 2, name: "b".into(), checksum: plan[1].checksum() },
     ];
     let status = MigrationStatus::compute(complete, &plan);
     assert!(status.is_clean());
@@ -286,10 +247,9 @@ fn retry_stops_immediately_on_non_retryable_error() {
 fn retry_deadline_produces_timeout() {
     let config =
         PgRetryConfig::fixed(10, Duration::from_millis(50)).with_deadline(Duration::from_millis(5));
-    let error = with_retry_sync(&config, "pg", || {
-        Err::<(), _>(error_from_sqlstate("08006", "断连"))
-    })
-    .expect_err("总预算耗尽");
+    let error =
+        with_retry_sync(&config, "pg", || Err::<(), _>(error_from_sqlstate("08006", "断连")))
+            .expect_err("总预算耗尽");
     assert!(matches!(error, PostgresError::Timeout(_)));
     assert!(error.is_retryable());
 }
@@ -324,21 +284,12 @@ async fn async_no_wait_retry_ignores_backoff() {
 
 #[test]
 fn ssl_mode_parse_and_host_classification() {
-    assert_eq!(
-        SslMode::parse("disable").expect("disable"),
-        SslMode::Disable
-    );
+    assert_eq!(SslMode::parse("disable").expect("disable"), SslMode::Disable);
     assert_eq!(SslMode::parse("0").expect("0"), SslMode::Disable);
     assert_eq!(SslMode::parse("allow").expect("allow"), SslMode::Prefer);
     assert_eq!(SslMode::parse("prefer").expect("prefer"), SslMode::Prefer);
-    assert_eq!(
-        SslMode::parse("verify-full").expect("verify-full"),
-        SslMode::Require
-    );
-    assert_eq!(
-        SslMode::parse("REQUIRE").expect("REQUIRE"),
-        SslMode::Require
-    );
+    assert_eq!(SslMode::parse("verify-full").expect("verify-full"), SslMode::Require);
+    assert_eq!(SslMode::parse("REQUIRE").expect("REQUIRE"), SslMode::Require);
     assert!(SslMode::parse("unknown").is_err());
     assert_eq!(SslMode::default(), SslMode::Disable);
 

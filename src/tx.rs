@@ -83,11 +83,7 @@ impl PgTransaction {
             }
         }
         let client = guard.release()?;
-        Ok(Self {
-            client: Some(client),
-            state: TxStatus::Active,
-            operation_timeout,
-        })
+        Ok(Self { client: Some(client), state: TxStatus::Active, operation_timeout })
     }
 
     /// 当前准确状态。
@@ -122,27 +118,27 @@ impl PgTransaction {
     fn ensure_active(&self) -> PostgresResult<()> {
         match self.state {
             TxStatus::Active => Ok(()),
-            TxStatus::Committed => Err(PostgresError::Backend(
-                "事务已 COMMIT，禁止再操作".to_string(),
-            )),
-            TxStatus::RolledBack => Err(PostgresError::Backend(
-                "事务已 ROLLBACK，禁止再操作".to_string(),
-            )),
-            TxStatus::Failed => Err(PostgresError::Backend(
-                "事务已失败，仅允许在连接可用时 ROLLBACK".to_string(),
-            )),
+            TxStatus::Committed => {
+                Err(PostgresError::Backend("事务已 COMMIT，禁止再操作".to_string()))
+            }
+            TxStatus::RolledBack => {
+                Err(PostgresError::Backend("事务已 ROLLBACK，禁止再操作".to_string()))
+            }
+            TxStatus::Failed => {
+                Err(PostgresError::Backend("事务已失败，仅允许在连接可用时 ROLLBACK".to_string()))
+            }
         }
     }
 
     fn ensure_rollbackable(&self) -> PostgresResult<()> {
         match self.state {
             TxStatus::Active | TxStatus::Failed => Ok(()),
-            TxStatus::Committed => Err(PostgresError::Backend(
-                "事务已 COMMIT，禁止再 ROLLBACK".to_string(),
-            )),
-            TxStatus::RolledBack => Err(PostgresError::Backend(
-                "事务已 ROLLBACK，禁止重复操作".to_string(),
-            )),
+            TxStatus::Committed => {
+                Err(PostgresError::Backend("事务已 COMMIT，禁止再 ROLLBACK".to_string()))
+            }
+            TxStatus::RolledBack => {
+                Err(PostgresError::Backend("事务已 ROLLBACK，禁止重复操作".to_string()))
+            }
         }
     }
 }
@@ -153,9 +149,7 @@ impl PgTransaction {
     /// 仅用于 crate 内**受信任**脚本（迁移 DDL）；禁止拼接用户输入。
     pub(crate) async fn batch_execute(&mut self, sql: &str) -> PostgresResult<()> {
         if sql.trim().is_empty() {
-            return Err(PostgresError::Config(
-                "batch_execute sql 不能为空".to_string(),
-            ));
+            return Err(PostgresError::Config("batch_execute sql 不能为空".to_string()));
         }
         let guard = self.take_guard()?;
         match tokio::time::timeout(self.operation_timeout, guard.object()?.batch_execute(sql)).await
@@ -217,11 +211,8 @@ impl PgTransaction {
         params: &[&(dyn ToSql + Sync)],
     ) -> PostgresResult<Row> {
         let guard = self.take_guard()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            guard.object()?.query_one(sql, params),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, guard.object()?.query_one(sql, params))
+            .await
         {
             Ok(Ok(row)) => {
                 self.client = Some(guard.release()?);
@@ -277,11 +268,8 @@ impl PgTransaction {
         params: &[&(dyn ToSql + Sync)],
     ) -> PostgresResult<Option<Row>> {
         let guard = self.take_guard()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            guard.object()?.query_opt(sql, params),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, guard.object()?.query_opt(sql, params))
+            .await
         {
             Ok(Ok(row)) => {
                 self.client = Some(guard.release()?);
@@ -311,11 +299,8 @@ impl PgTransaction {
     pub async fn commit(mut self) -> PostgresResult<()> {
         self.ensure_active()?;
         let guard = self.take_guard()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            guard.object()?.batch_execute("COMMIT"),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, guard.object()?.batch_execute("COMMIT"))
+            .await
         {
             Ok(Ok(())) => {
                 self.state = TxStatus::Committed;
@@ -353,9 +338,9 @@ impl PgTransaction {
             Ok(Err(error)) => Err(PostgresError::Connection(format!(
                 "postgres ROLLBACK 失败；连接已丢弃: {error}"
             ))),
-            Err(error) => Err(PostgresError::Timeout(format!(
-                "postgres ROLLBACK 超时；连接已丢弃: {error}"
-            ))),
+            Err(error) => {
+                Err(PostgresError::Timeout(format!("postgres ROLLBACK 超时；连接已丢弃: {error}")))
+            }
         }
     }
 }

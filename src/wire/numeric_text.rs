@@ -98,10 +98,7 @@ fn decode_pg_numeric_to_text(raw: &[u8]) -> Result<String, PgWireError> {
     let parsed = parse_pg_numeric_frame(raw)?;
     if parsed.dscale > PG_MAX_DSCALE {
         return Err(PgWireError::InvalidWireFormat {
-            detail: format!(
-                "dscale={} 超出 PostgreSQL 协议上限 {PG_MAX_DSCALE}",
-                parsed.dscale
-            ),
+            detail: format!("dscale={} 超出 PostgreSQL 协议上限 {PG_MAX_DSCALE}", parsed.dscale),
         });
     }
     let dscale = usize::from(parsed.dscale);
@@ -133,9 +130,8 @@ fn decode_pg_numeric_to_text(raw: &[u8]) -> Result<String, PgWireError> {
     }
 
     let first_frac_idx = if weight >= 0 {
-        let int_group_count = usize::try_from(weight + 1).map_err(|_| PgWireError::Overflow {
-            detail: "weight 转换失败".into(),
-        })?;
+        let int_group_count = usize::try_from(weight + 1)
+            .map_err(|_| PgWireError::Overflow { detail: "weight 转换失败".into() })?;
         // 首位非零组不补前导零，其余整数位每组固定 4 位。
         let first = digits[0];
         let _ = fmt::Write::write_fmt(&mut out, format_args!("{first}"));
@@ -172,10 +168,8 @@ fn format_numeric_fraction(
     dscale: usize,
 ) -> Result<String, PgWireError> {
     if weight < 0 {
-        let leading_zero_groups =
-            usize::try_from(-weight - 1).map_err(|_| PgWireError::Overflow {
-                detail: "负 weight 转换失败".into(),
-            })?;
+        let leading_zero_groups = usize::try_from(-weight - 1)
+            .map_err(|_| PgWireError::Overflow { detail: "负 weight 转换失败".into() })?;
         if leading_zero_groups.saturating_mul(4) >= dscale {
             return Err(PgWireError::InvalidWireFormat {
                 detail: format!("非零小数数字组位于 dscale={dscale} 之外"),
@@ -185,10 +179,8 @@ fn format_numeric_fraction(
 
     let mut frac = String::with_capacity(dscale + 4);
     if weight < -1 {
-        let leading_zero_groups =
-            usize::try_from(-weight - 1).map_err(|_| PgWireError::Overflow {
-                detail: "负 weight 转换失败".into(),
-            })?;
+        let leading_zero_groups = usize::try_from(-weight - 1)
+            .map_err(|_| PgWireError::Overflow { detail: "负 weight 转换失败".into() })?;
         for _ in 0..leading_zero_groups {
             frac.push_str("0000");
         }
@@ -217,9 +209,8 @@ fn format_numeric_fraction(
 /// 将已校验的任意精度十进制字符串编码为 `PostgreSQL` `NUMERIC` 二进制帧。
 fn encode_decimal_text_to_pg_numeric(input: &str, out: &mut BytesMut) -> Result<(), PgWireError> {
     let (is_negative, int_part, frac_part) = parse_decimal_components(input)?;
-    let dscale = u16::try_from(frac_part.len()).map_err(|_| PgWireError::Overflow {
-        detail: "小数位数超出 u16".into(),
-    })?;
+    let dscale = u16::try_from(frac_part.len())
+        .map_err(|_| PgWireError::Overflow { detail: "小数位数超出 u16".into() })?;
     if dscale > PG_MAX_DSCALE {
         return Err(PgWireError::Overflow {
             detail: format!("dscale={dscale} 超出 PostgreSQL 协议上限 {PG_MAX_DSCALE}"),
@@ -255,9 +246,9 @@ fn encode_decimal_text_to_pg_numeric(input: &str, out: &mut BytesMut) -> Result<
         idx += 4;
     }
 
-    let mut weight = i32::try_from(int_digits.len()).map_err(|_| PgWireError::Overflow {
-        detail: "整数数字组数量溢出".into(),
-    })? - 1;
+    let mut weight = i32::try_from(int_digits.len())
+        .map_err(|_| PgWireError::Overflow { detail: "整数数字组数量溢出".into() })?
+        - 1;
 
     let mut digits = Vec::with_capacity(int_digits.len() + frac_digits.len());
     digits.extend_from_slice(&int_digits);
@@ -288,11 +279,7 @@ fn encode_decimal_text_to_pg_numeric(input: &str, out: &mut BytesMut) -> Result<
     let weight_i16 = i16::try_from(weight).map_err(|_| PgWireError::Overflow {
         detail: format!("weight={weight} 超出 i16 范围"),
     })?;
-    let sign = if is_negative {
-        NUMERIC_SIGN_NEG
-    } else {
-        NUMERIC_SIGN_POS
-    };
+    let sign = if is_negative { NUMERIC_SIGN_NEG } else { NUMERIC_SIGN_POS };
 
     out.put_i16(ndigits);
     out.put_i16(weight_i16);

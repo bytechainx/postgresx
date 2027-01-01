@@ -61,12 +61,7 @@ impl PgRetryConfig {
     /// 指数退避重试（关闭抖动）。
     #[must_use]
     pub fn exponential(max_attempts: u32, initial_delay: Duration, max_delay: Duration) -> Self {
-        Self {
-            initial_delay,
-            max_delay,
-            jitter: false,
-            ..Self::new(max_attempts)
-        }
+        Self { initial_delay, max_delay, jitter: false, ..Self::new(max_attempts) }
     }
 
     /// 关闭抖动（确定性退避）。
@@ -122,9 +117,7 @@ fn jitter_seed() -> u64 {
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
-        });
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_nanos() & u128::from(u64::MAX)).unwrap_or(0));
     let mut state = nanos ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     state ^= state << 13;
     state ^= state >> 7;
@@ -219,13 +212,7 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        match plan_next(
-            config,
-            &error,
-            attempt,
-            started.elapsed(),
-            DelayPolicy::Honor,
-        ) {
+        match plan_next(config, &error, attempt, started.elapsed(), DelayPolicy::Honor) {
             RetryPlan::Retry(delay) => {
                 tracing::warn!(
                     op,
@@ -266,13 +253,7 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        match plan_next(
-            config,
-            &error,
-            attempt,
-            started.elapsed(),
-            DelayPolicy::Honor,
-        ) {
+        match plan_next(config, &error, attempt, started.elapsed(), DelayPolicy::Honor) {
             RetryPlan::Retry(delay) => {
                 tracing::warn!(
                     op,
@@ -315,13 +296,7 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        match plan_next(
-            config,
-            &error,
-            attempt,
-            started.elapsed(),
-            DelayPolicy::Skip,
-        ) {
+        match plan_next(config, &error, attempt, started.elapsed(), DelayPolicy::Skip) {
             RetryPlan::Retry(_) => {}
             RetryPlan::Stop => return Err(error),
             RetryPlan::DeadlineExceeded => {

@@ -70,9 +70,7 @@ const LIVE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 进程内唯一后缀：`进程号 + 纳秒时间戳`，避免并发/重复运行的命名冲突。
 fn unique_suffix() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |delta| delta.as_nanos());
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |delta| delta.as_nanos());
     format!("{}_{}", std::process::id(), nanos)
 }
 
@@ -122,10 +120,7 @@ async fn live_connect_ping_health_and_close() {
         assert!(!summary.is_empty(), "池摘要不得为空");
         let password = std::env::var(ENV_PASSWORD).unwrap_or_default();
         if !password.is_empty() {
-            assert!(
-                !summary.contains(&password),
-                "池摘要不得包含密码（脱敏红线）"
-            );
+            assert!(!summary.contains(&password), "池摘要不得包含密码（脱敏红线）");
             assert!(
                 !format!("{:?}", connect_pool_config()).contains(&password),
                 "配置 Debug 输出不得包含密码（脱敏红线）"
@@ -144,39 +139,25 @@ async fn live_connect_ping_health_and_close() {
             health.server_version
         );
         assert!(health.pool.max_size >= 1, "池上限应 >= 1");
-        assert!(
-            health.latency <= LIVE_TIMEOUT,
-            "健康检查延迟异常: {:?}",
-            health.latency
-        );
+        assert!(health.latency <= LIVE_TIMEOUT, "健康检查延迟异常: {:?}", health.latency);
 
         // 池统计与 Debug（纯项顺带断言）。
         let stats = pool.stats();
         assert!(!stats.closed, "关闭前统计不得标记 closed");
         assert!(stats.max_size >= 1, "池上限应 >= 1");
-        assert!(
-            format!("{pool:?}").contains("PostgresPool"),
-            "池 Debug 应可用"
-        );
+        assert!(format!("{pool:?}").contains("PostgresPool"), "池 Debug 应可用");
 
         // acquire / acquire_with（E2）：借出连接不执行 SQL 即归还（drop）。
         {
             let conn = pool.acquire().await.expect("acquire 应成功");
-            assert!(
-                format!("{conn:?}").contains("PgConnection"),
-                "连接 Debug 应可用"
-            );
+            assert!(format!("{conn:?}").contains("PgConnection"), "连接 Debug 应可用");
         }
         {
-            let _conn = pool
-                .acquire_with(Duration::from_secs(5))
-                .await
-                .expect("acquire_with 应成功");
+            let _conn =
+                pool.acquire_with(Duration::from_secs(5)).await.expect("acquire_with 应成功");
         }
-        let zero = pool
-            .acquire_with(Duration::ZERO)
-            .await
-            .expect_err("零 deadline 必须返回配置错误");
+        let zero =
+            pool.acquire_with(Duration::ZERO).await.expect_err("零 deadline 必须返回配置错误");
         assert!(matches!(zero, PostgresError::Config(_)));
 
         // close 收尾（E5）：关闭后 ping 必须失败。
@@ -219,9 +200,7 @@ async fn live_unique_table_roundtrip_and_cleanup() {
                 })
             })
             .await?;
-            let count = pool
-                .query_one(&format!("SELECT count(*) FROM {table}"), &[])
-                .await?;
+            let count = pool.query_one(&format!("SELECT count(*) FROM {table}"), &[]).await?;
             let total: i64 = count.get(0);
             assert_eq!(total, 2, "事务提交后应有 2 行");
             Ok::<(), postgresx::PostgresError>(())
@@ -551,13 +530,9 @@ async fn live_copy_in_out_roundtrip() {
 
         let outcome = async {
             // 池级 COPY IN（E2）：3 行文本载荷。
-            let rows = pool
-                .copy_in_bytes(&copy_in, b"1\talpha\n2\tbeta\n3\tgamma\n")
-                .await?;
+            let rows = pool.copy_in_bytes(&copy_in, b"1\talpha\n2\tbeta\n3\tgamma\n").await?;
             assert_eq!(rows, 3, "COPY IN 应写入 3 行");
-            let count = pool
-                .query_one(&format!("SELECT count(*) FROM {table}"), &[])
-                .await?;
+            let count = pool.query_one(&format!("SELECT count(*) FROM {table}"), &[]).await?;
             let total: i64 = count.get(0);
             assert_eq!(total, 3);
 
@@ -582,20 +557,13 @@ async fn live_copy_in_out_roundtrip() {
         .await;
 
         // 上限与空语句 fail-closed（E2 调用路径，本地拒绝）。
-        let too_small = pool
-            .copy_out_bytes(&copy_out, 4)
-            .await
-            .expect_err("聚合大小超上限必须失败");
+        let too_small =
+            pool.copy_out_bytes(&copy_out, 4).await.expect_err("聚合大小超上限必须失败");
         assert!(matches!(too_small, PostgresError::Config(_)));
-        let empty_in = pool
-            .copy_in_bytes("", b"1\tx\n")
-            .await
-            .expect_err("空 COPY IN 语句必须失败");
+        let empty_in =
+            pool.copy_in_bytes("", b"1\tx\n").await.expect_err("空 COPY IN 语句必须失败");
         assert!(matches!(empty_in, PostgresError::Config(_)));
-        let empty_out = pool
-            .copy_out_bytes("", 0)
-            .await
-            .expect_err("空 COPY OUT 语句必须失败");
+        let empty_out = pool.copy_out_bytes("", 0).await.expect_err("空 COPY OUT 语句必须失败");
         assert!(matches!(empty_out, PostgresError::Config(_)));
         let oversized = vec![b'x'; DEFAULT_COPY_IN_MAX_BYTES + 1];
         let too_big = pool
@@ -605,9 +573,7 @@ async fn live_copy_in_out_roundtrip() {
         assert!(matches!(too_big, PostgresError::Config(_)));
 
         // 强制清理（E4）。
-        let cleaned = pool
-            .execute(&format!("DROP TABLE IF EXISTS {table}"), &[])
-            .await;
+        let cleaned = pool.execute(&format!("DROP TABLE IF EXISTS {table}"), &[]).await;
 
         outcome.expect("COPY 往返应成功");
         cleaned.expect("临时表清理应成功");
@@ -626,9 +592,7 @@ async fn live_transaction_lifecycle() {
     tokio::time::timeout(LIVE_TIMEOUT, async {
         let pool = connect_pool().await;
         let table = format!("e2e_{}", unique_suffix());
-        pool.execute(&create_table_sql(&table), &[])
-            .await
-            .expect("建表应成功");
+        pool.execute(&create_table_sql(&table), &[]).await.expect("建表应成功");
         let insert = insert_sql(&table);
         let count_sql = format!("SELECT count(*) FROM {table}");
 
@@ -637,10 +601,7 @@ async fn live_transaction_lifecycle() {
             let mut tx = pool.begin().await?;
             assert_eq!(tx.status(), TxStatus::Active, "BEGIN 后应为 Active");
             assert!(tx.is_active());
-            assert!(
-                format!("{tx:?}").contains("PgTransaction"),
-                "事务 Debug 应可用"
-            );
+            assert!(format!("{tx:?}").contains("PgTransaction"), "事务 Debug 应可用");
             let affected = tx.execute(&insert, &[&10_i64, &"commit-path"]).await?;
             assert_eq!(affected, 1);
             // 事务内三查询入口（E2）。
@@ -649,9 +610,8 @@ async fn live_transaction_lifecycle() {
             assert_eq!(total, 1, "事务内应可见未提交行");
             let rows = tx.query(&format!("SELECT id FROM {table}"), &[]).await?;
             assert_eq!(rows.len(), 1);
-            let opt = tx
-                .query_opt(&format!("SELECT id FROM {table} WHERE id = $1"), &[&10_i64])
-                .await?;
+            let opt =
+                tx.query_opt(&format!("SELECT id FROM {table} WHERE id = $1"), &[&10_i64]).await?;
             assert!(opt.is_some());
             tx.commit().await?;
             let committed = pool.query_one(&count_sql, &[]).await?;
@@ -742,9 +702,7 @@ async fn live_transaction_lifecycle() {
         assert!(!TxStatus::Failed.is_finished());
 
         // 强制清理（E4）。
-        let cleaned = pool
-            .execute(&format!("DROP TABLE IF EXISTS {table}"), &[])
-            .await;
+        let cleaned = pool.execute(&format!("DROP TABLE IF EXISTS {table}"), &[]).await;
 
         outcome.expect("事务生命周期应全部成功");
         cleaned.expect("临时表清理应成功");
@@ -974,11 +932,7 @@ async fn live_retry_helpers_with_live_errors() {
             PgRetryConfig::exponential(4, Duration::from_millis(10), Duration::from_millis(30));
         assert_eq!(exponential.delay_for_attempt(1), Duration::from_millis(10));
         assert_eq!(exponential.delay_for_attempt(2), Duration::from_millis(20));
-        assert_eq!(
-            exponential.delay_for_attempt(9),
-            Duration::from_millis(30),
-            "退避应被上限截断"
-        );
+        assert_eq!(exponential.delay_for_attempt(9), Duration::from_millis(30), "退避应被上限截断");
         assert_eq!(PgRetryConfig::default(), PgRetryConfig::new(3));
 
         // 真实瞬时错误池：连接拒绝 → Connection → is_retryable（E2）。
@@ -1005,19 +959,16 @@ async fn live_retry_helpers_with_live_errors() {
 
         // with_retry_sync：第三次恢复（错误源自真实连接拒绝）（E2）。
         let mut calls = 0_u32;
-        let outcome = with_retry_sync(
-            &PgRetryConfig::fixed(3, Duration::ZERO),
-            "live.retry.sync",
-            || {
+        let outcome =
+            with_retry_sync(&PgRetryConfig::fixed(3, Duration::ZERO), "live.retry.sync", || {
                 calls += 1;
                 if calls < 3 {
                     Err(refused_batch.pop().expect("预采集错误应够用"))
                 } else {
                     Ok(calls)
                 }
-            },
-        )
-        .expect("第三次应成功");
+            })
+            .expect("第三次应成功");
         assert_eq!(outcome, 3);
         assert_eq!(calls, 3);
 
@@ -1120,18 +1071,10 @@ async fn live_tls_and_error_surface() {
         let _ = MakeRustlsConnect::with_webpki_and_ca(None).expect("webpki+CA 连接器应成功");
         let _ = MakeRustlsConnect::with_options(None, None, None).expect("全参连接器应成功");
         let from_config = MakeRustlsConnect::from_config(config);
-        let connect = from_config
-            .for_domain("db.example.com")
-            .expect("合法域名应可构造握手参数");
+        let connect = from_config.for_domain("db.example.com").expect("合法域名应可构造握手参数");
+        assert!(format!("{connect:?}").contains("db.example.com"), "握手参数 Debug 应含域名");
         assert!(
-            format!("{connect:?}").contains("db.example.com"),
-            "握手参数 Debug 应含域名"
-        );
-        assert!(
-            MakeRustlsConnect::with_webpki_roots()
-                .expect("连接器")
-                .for_domain("")
-                .is_err(),
+            MakeRustlsConnect::with_webpki_roots().expect("连接器").for_domain("").is_err(),
             "空域名必须拒绝"
         );
         assert!(!MakeRustlsConnect::supports_extra_ca_path(None));
@@ -1168,10 +1111,7 @@ async fn live_tls_and_error_surface() {
         ));
         let unavailable = error_from_sqlstate("08006", "connection failure");
         assert!(unavailable.is_retryable());
-        assert!(
-            unavailable.to_string().contains("08006"),
-            "消息应携带 SQLSTATE"
-        );
+        assert!(unavailable.to_string().contains("08006"), "消息应携带 SQLSTATE");
 
         // map_pool_error / map_tokio_error：签名可用 + 关键分支（真实执行）。
         let closed = map_pool_error(deadpool_postgres::PoolError::Closed);
@@ -1209,10 +1149,7 @@ fn tls_probe_config(mode: SslMode) -> PostgresConfig {
             builder = builder.password(password);
         }
     }
-    builder
-        .tls_server_name("postgresx-live-untrusted.invalid")
-        .build()
-        .expect("TLS 探测配置应合法")
+    builder.tls_server_name("postgresx-live-untrusted.invalid").build().expect("TLS 探测配置应合法")
 }
 
 /// sslmode=require：证书名与探测 SNI 不一致时必须 fail-closed（无 insecure 旁路）。
@@ -1228,10 +1165,7 @@ async fn live_tls_require_fails_closed_on_untrusted_cert() {
             .expect("本地校验与连接器构建应成功");
         let result = tokio::time::timeout(Duration::from_secs(10), pool.ping()).await;
         let ping = result.expect("TLS 握手失败也应及时返回，不得挂死");
-        assert!(
-            ping.is_err(),
-            "非公共 CA 证书下 require 连接必须失败（fail-closed，无旁路）"
-        );
+        assert!(ping.is_err(), "非公共 CA 证书下 require 连接必须失败（fail-closed，无旁路）");
         pool.close();
     })
     .await
@@ -1296,21 +1230,14 @@ async fn live_batch_read_write_roundtrip() {
             assert!(pool.query_batch(&[]).await?.is_empty());
 
             // 空 sql 在任何 I/O 前被拒绝。
-            let bad = [PgStatement {
-                sql: "  ",
-                params: &[],
-            }];
-            assert!(matches!(
-                pool.execute_batch(&bad).await,
-                Err(PostgresError::Config(_))
-            ));
+            let bad = [PgStatement { sql: "  ", params: &[] }];
+            assert!(matches!(pool.execute_batch(&bad).await, Err(PostgresError::Config(_))));
 
             // 池级 execute_batch：3 条参数化 INSERT 一次调用。
             let ids = [1_i64, 2, 3];
             let names = ["alpha", "beta", "gamma"];
-            let insert_sqls: Vec<String> = (0..3)
-                .map(|_| format!("INSERT INTO {table} (id, name) VALUES ($1, $2)"))
-                .collect();
+            let insert_sqls: Vec<String> =
+                (0..3).map(|_| format!("INSERT INTO {table} (id, name) VALUES ($1, $2)")).collect();
             let params: Vec<[&(dyn ToSql + Sync); 2]> = ids
                 .iter()
                 .zip(names.iter())
@@ -1325,9 +1252,8 @@ async fn live_batch_read_write_roundtrip() {
             assert_eq!(affected, vec![1, 1, 1], "批量 INSERT 影响行数应与输入同序");
 
             // 池级 query_batch：逐 id 查询，返回与输入同序的行集。
-            let select_sqls: Vec<String> = (0..3)
-                .map(|_| format!("SELECT name FROM {table} WHERE id = $1"))
-                .collect();
+            let select_sqls: Vec<String> =
+                (0..3).map(|_| format!("SELECT name FROM {table} WHERE id = $1")).collect();
             let id_params: Vec<[&(dyn ToSql + Sync); 1]> =
                 ids.iter().map(|id| [to_param(id)]).collect();
             let queries: Vec<PgStatement<'_>> = select_sqls
@@ -1346,9 +1272,8 @@ async fn live_batch_read_write_roundtrip() {
             // 连接级 execute_batch：借出连接上同语义，写入新值。
             let mut conn = pool.acquire().await?;
             let new_names = ["ALPHA", "BETA", "GAMMA"];
-            let update_sqls: Vec<String> = (0..3)
-                .map(|_| format!("UPDATE {table} SET name = $2 WHERE id = $1"))
-                .collect();
+            let update_sqls: Vec<String> =
+                (0..3).map(|_| format!("UPDATE {table} SET name = $2 WHERE id = $1")).collect();
             let update_params: Vec<[&(dyn ToSql + Sync); 2]> = ids
                 .iter()
                 .zip(new_names.iter())
@@ -1368,12 +1293,8 @@ async fn live_batch_read_write_roundtrip() {
             pool.with_transaction(|tx| {
                 Box::pin(async move {
                     let count_sql = format!("SELECT count(*) FROM {tx_table}");
-                    let count = tx
-                        .query_batch(&[PgStatement {
-                            sql: &count_sql,
-                            params: &[],
-                        }])
-                        .await?;
+                    let count =
+                        tx.query_batch(&[PgStatement { sql: &count_sql, params: &[] }]).await?;
                     let total: i64 = count[0][0].get(0);
                     assert_eq!(total, 3, "事务内应看到批量写入的 3 行");
                     Ok::<_, postgresx::PostgresError>(())
@@ -1385,9 +1306,7 @@ async fn live_batch_read_write_roundtrip() {
         }
         .await;
 
-        let cleaned = pool
-            .execute(&format!("DROP TABLE IF EXISTS {table}"), &[])
-            .await;
+        let cleaned = pool.execute(&format!("DROP TABLE IF EXISTS {table}"), &[]).await;
         outcome.expect("批量读写往返应成功");
         cleaned.expect("临时表清理应成功");
         pool.close();

@@ -35,11 +35,8 @@ impl PgTransaction {
         }
         let guard = self.take_guard_after_validation()?;
         let client: &tokio_postgres::Client = &**guard.object()?;
-        match tokio::time::timeout(
-            self.operation_timeout,
-            batch::execute_all(client, statements),
-        )
-        .await
+        match tokio::time::timeout(self.operation_timeout, batch::execute_all(client, statements))
+            .await
         {
             Ok(Ok(rows)) => {
                 self.client = Some(guard.release()?);

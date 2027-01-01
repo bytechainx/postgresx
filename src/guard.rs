@@ -19,9 +19,7 @@ pub(crate) struct PooledObjectGuard {
 
 impl PooledObjectGuard {
     pub(crate) fn new(object: Object) -> Self {
-        Self {
-            object: Some(object),
-        }
+        Self { object: Some(object) }
     }
 
     pub(crate) fn object(&self) -> PostgresResult<&Object> {

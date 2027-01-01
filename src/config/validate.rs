@@ -18,39 +18,25 @@ impl PostgresConfig {
     /// 任一配置项不满足校验约束时返回 [`PostgresError::Config`]。
     pub fn validate(&self) -> PostgresResult<()> {
         if self.host.trim().is_empty() {
-            return Err(PostgresError::Config(
-                "PostgresConfig.host 不能为空".to_string(),
-            ));
+            return Err(PostgresError::Config("PostgresConfig.host 不能为空".to_string()));
         }
         if self.database.trim().is_empty() {
-            return Err(PostgresError::Config(
-                "PostgresConfig.database 不能为空".to_string(),
-            ));
+            return Err(PostgresError::Config("PostgresConfig.database 不能为空".to_string()));
         }
         if self.user.trim().is_empty() {
-            return Err(PostgresError::Config(
-                "PostgresConfig.user 不能为空".to_string(),
-            ));
+            return Err(PostgresError::Config("PostgresConfig.user 不能为空".to_string()));
         }
         if self.port == 0 {
-            return Err(PostgresError::Config(
-                "PostgresConfig.port 不能为 0".to_string(),
-            ));
+            return Err(PostgresError::Config("PostgresConfig.port 不能为 0".to_string()));
         }
         if self.max_pool_size == 0 {
-            return Err(PostgresError::Config(
-                "PostgresConfig.max_pool_size 不能为 0".to_string(),
-            ));
+            return Err(PostgresError::Config("PostgresConfig.max_pool_size 不能为 0".to_string()));
         }
-        if self
-            .connect_timeout
-            .is_some_and(|timeout| timeout.is_zero())
+        if self.connect_timeout.is_some_and(|timeout| timeout.is_zero())
             || self.acquire_timeout.is_zero()
             || self.operation_timeout.is_zero()
         {
-            return Err(PostgresError::Config(
-                "PostgresConfig timeout 必须大于零".to_string(),
-            ));
+            return Err(PostgresError::Config("PostgresConfig timeout 必须大于零".to_string()));
         }
         if self.sslmode != SslMode::Require && !host_is_local(&self.host) {
             return Err(PostgresError::Config(
@@ -100,13 +86,7 @@ mod tests {
 
     #[test]
     fn validates_sslmode_against_local_and_remote_hosts() {
-        for local in [
-            "127.0.0.1",
-            "localhost",
-            "::1",
-            "[::1]",
-            "/var/run/postgresql",
-        ] {
+        for local in ["127.0.0.1", "localhost", "::1", "[::1]", "/var/run/postgresql"] {
             for mode in [SslMode::Disable, SslMode::Prefer, SslMode::Require] {
                 let cfg = PostgresConfig {
                     host: local.to_string(),
@@ -139,62 +119,30 @@ mod tests {
 
     #[test]
     fn validates_required_fields_limits_and_tls_paths() {
-        let empty_host = PostgresConfig {
-            host: "   ".into(),
-            ..PostgresConfig::default()
-        };
-        assert!(matches!(
-            empty_host.validate(),
-            Err(PostgresError::Config(_))
-        ));
+        let empty_host = PostgresConfig { host: "   ".into(), ..PostgresConfig::default() };
+        assert!(matches!(empty_host.validate(), Err(PostgresError::Config(_))));
 
-        let empty_db = PostgresConfig {
-            database: String::new(),
-            ..PostgresConfig::default()
-        };
+        let empty_db = PostgresConfig { database: String::new(), ..PostgresConfig::default() };
         assert!(matches!(empty_db.validate(), Err(PostgresError::Config(_))));
 
-        let empty_user = PostgresConfig {
-            user: "\t".into(),
-            ..PostgresConfig::default()
-        };
-        assert!(matches!(
-            empty_user.validate(),
-            Err(PostgresError::Config(_))
-        ));
+        let empty_user = PostgresConfig { user: "\t".into(), ..PostgresConfig::default() };
+        assert!(matches!(empty_user.validate(), Err(PostgresError::Config(_))));
 
-        let zero_connect = PostgresConfig {
-            connect_timeout: Some(Duration::ZERO),
-            ..PostgresConfig::default()
-        };
-        assert!(matches!(
-            zero_connect.validate(),
-            Err(PostgresError::Config(_))
-        ));
+        let zero_connect =
+            PostgresConfig { connect_timeout: Some(Duration::ZERO), ..PostgresConfig::default() };
+        assert!(matches!(zero_connect.validate(), Err(PostgresError::Config(_))));
 
-        let zero_acquire = PostgresConfig {
-            acquire_timeout: Duration::ZERO,
-            ..PostgresConfig::default()
-        };
-        assert!(matches!(
-            zero_acquire.validate(),
-            Err(PostgresError::Config(_))
-        ));
+        let zero_acquire =
+            PostgresConfig { acquire_timeout: Duration::ZERO, ..PostgresConfig::default() };
+        assert!(matches!(zero_acquire.validate(), Err(PostgresError::Config(_))));
 
-        let empty_ca = PostgresConfig {
-            tls_ca_file: Some(PathBuf::new()),
-            ..PostgresConfig::default()
-        };
+        let empty_ca =
+            PostgresConfig { tls_ca_file: Some(PathBuf::new()), ..PostgresConfig::default() };
         assert!(matches!(empty_ca.validate(), Err(PostgresError::Config(_))));
 
-        let empty_sni = PostgresConfig {
-            tls_server_name: Some("  ".into()),
-            ..PostgresConfig::default()
-        };
-        assert!(matches!(
-            empty_sni.validate(),
-            Err(PostgresError::Config(_))
-        ));
+        let empty_sni =
+            PostgresConfig { tls_server_name: Some("  ".into()), ..PostgresConfig::default() };
+        assert!(matches!(empty_sni.validate(), Err(PostgresError::Config(_))));
 
         let paired = PostgresConfig {
             tls_client_cert: Some(PathBuf::from("/tmp/client.crt")),

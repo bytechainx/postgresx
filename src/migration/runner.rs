@@ -89,11 +89,7 @@ impl Migrator {
                 map_tokio_error(error)
                     .context_message(&format!("phase={phase} table={SCHEMA_MIGRATIONS_TABLE}"))
             })?;
-            applied.push(AppliedMigration {
-                version,
-                name,
-                checksum,
-            });
+            applied.push(AppliedMigration { version, name, checksum });
         }
         Ok(applied)
     }
@@ -191,10 +187,7 @@ impl Migrator {
 
         let status =
             MigrationStatus::compute(applied_map.into_values().collect(), &self.migrations);
-        Ok(MigrationReport {
-            applied_now,
-            status,
-        })
+        Ok(MigrationReport { applied_now, status })
     }
 }
 
@@ -214,35 +207,16 @@ mod tests {
 
         let verify_err = migrator.verify().await.expect_err("关池 verify 必须失败");
         assert!(
-            verify_err
-                .to_string()
-                .contains("phase=verify_history_table_create"),
+            verify_err.to_string().contains("phase=verify_history_table_create"),
             "{verify_err}"
         );
-        assert!(
-            verify_err.to_string().contains(SCHEMA_MIGRATIONS_TABLE),
-            "{verify_err}"
-        );
+        assert!(verify_err.to_string().contains(SCHEMA_MIGRATIONS_TABLE), "{verify_err}");
 
-        let ro_err = migrator
-            .verify_read_only()
-            .await
-            .expect_err("关池 verify_read_only 必须失败");
-        assert!(
-            ro_err.to_string().contains("phase=verify_read_only_query"),
-            "{ro_err}"
-        );
-        assert!(
-            ro_err.to_string().contains(SCHEMA_MIGRATIONS_TABLE),
-            "{ro_err}"
-        );
+        let ro_err = migrator.verify_read_only().await.expect_err("关池 verify_read_only 必须失败");
+        assert!(ro_err.to_string().contains("phase=verify_read_only_query"), "{ro_err}");
+        assert!(ro_err.to_string().contains(SCHEMA_MIGRATIONS_TABLE), "{ro_err}");
 
         let apply_err = migrator.apply().await.expect_err("关池 apply 必须失败");
-        assert!(
-            apply_err
-                .to_string()
-                .contains("phase=verify_history_table_create"),
-            "{apply_err}"
-        );
+        assert!(apply_err.to_string().contains("phase=verify_history_table_create"), "{apply_err}");
     }
 }

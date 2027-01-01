@@ -84,11 +84,10 @@ impl PostgresConfig {
             config.application_name = Some(value);
         }
         if let Some(value) = env_optional(ENV_CONNECT_TIMEOUT_MS) {
-            config.connect_timeout = Some(Duration::from_millis(parse_env(
-                &value,
-                ENV_CONNECT_TIMEOUT_MS,
-                |raw| raw.parse::<u64>().ok(),
-            )?));
+            config.connect_timeout =
+                Some(Duration::from_millis(parse_env(&value, ENV_CONNECT_TIMEOUT_MS, |raw| {
+                    raw.parse::<u64>().ok()
+                })?));
         }
         if let Some(value) = env_optional(ENV_ACQUIRE_TIMEOUT_MS) {
             config.acquire_timeout =

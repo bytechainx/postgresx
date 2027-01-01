@@ -83,26 +83,16 @@ impl PgNumericWire {
         let (is_negative, int_part, frac_part) = parse_decimal_components(input)?;
         if frac_part.len() > usize::from(MAX_NUMERIC_SCALE) {
             let scale = u16::try_from(frac_part.len()).unwrap_or(u16::MAX);
-            return Err(PgWireError::ScaleOutOfRange {
-                scale,
-                max: MAX_NUMERIC_SCALE,
-            });
+            return Err(PgWireError::ScaleOutOfRange { scale, max: MAX_NUMERIC_SCALE });
         }
         let mut abs: u128 = 0;
         for byte in int_part.bytes().chain(frac_part.bytes()) {
             let digit = u128::from(byte - b'0');
-            abs = abs
-                .checked_mul(10)
-                .and_then(|v| v.checked_add(digit))
-                .ok_or_else(|| PgWireError::Overflow {
-                    detail: format!("十进制值超出 i128 范围: {input}"),
-                })?;
+            abs = abs.checked_mul(10).and_then(|v| v.checked_add(digit)).ok_or_else(|| {
+                PgWireError::Overflow { detail: format!("十进制值超出 i128 范围: {input}") }
+            })?;
         }
-        let sign = if is_negative {
-            NumericSign::Negative
-        } else {
-            NumericSign::Positive
-        };
+        let sign = if is_negative { NumericSign::Negative } else { NumericSign::Positive };
         let mantissa = signed_i128_from_magnitude(abs, sign)?;
         let scale = u8::try_from(frac_part.len()).map_err(|_| PgWireError::ScaleOutOfRange {
             scale: u16::MAX,
@@ -147,11 +137,7 @@ impl ToSql for PgNumericWire {
             return Ok(IsNull::No);
         }
 
-        let sign = if self.mantissa < 0 {
-            NUMERIC_SIGN_NEG
-        } else {
-            NUMERIC_SIGN_POS
-        };
+        let sign = if self.mantissa < 0 { NUMERIC_SIGN_NEG } else { NUMERIC_SIGN_POS };
         let abs = self.mantissa.unsigned_abs();
         let pow10 = 10_u128.pow(u32::from(self.scale));
         let int_part = abs / pow10;
@@ -243,10 +229,7 @@ fn integer_base10000_digits(mut int_part: u128) -> Result<Vec<u16>, PgWireError>
 fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
     let parsed = parse_pg_numeric_frame(raw)?;
     if parsed.dscale > u16::from(MAX_NUMERIC_SCALE) {
-        return Err(PgWireError::ScaleOutOfRange {
-            scale: parsed.dscale,
-            max: MAX_NUMERIC_SCALE,
-        });
+        return Err(PgWireError::ScaleOutOfRange { scale: parsed.dscale, max: MAX_NUMERIC_SCALE });
     }
     let scale = u8::try_from(parsed.dscale).map_err(|_| PgWireError::ScaleOutOfRange {
         scale: parsed.dscale,
@@ -261,16 +244,13 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
         if digit == 0 {
             continue;
         }
-        let idx_i32 = i32::try_from(idx).map_err(|_| PgWireError::Overflow {
-            detail: "数字组下标超出 i32".into(),
-        })?;
+        let idx_i32 = i32::try_from(idx)
+            .map_err(|_| PgWireError::Overflow { detail: "数字组下标超出 i32".into() })?;
         let group_weight = i32::from(parsed.weight) - idx_i32;
-        let exp10 = group_weight
-            .checked_mul(4)
-            .and_then(|v| v.checked_add(i32::from(scale)))
-            .ok_or_else(|| PgWireError::Overflow {
-                detail: "十进制幂次计算溢出".into(),
-            })?;
+        let exp10 =
+            group_weight.checked_mul(4).and_then(|v| v.checked_add(i32::from(scale))).ok_or_else(
+                || PgWireError::Overflow { detail: "十进制幂次计算溢出".into() },
+            )?;
 
         let term: u128 = if exp10 >= 0 {
             if exp10 > 38 {
@@ -282,11 +262,9 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
                 detail: format!("十进制幂次 {exp10} 转换失败"),
             })?;
             let factor = 10_u128.pow(exp_u32);
-            u128::from(digit)
-                .checked_mul(factor)
-                .ok_or_else(|| PgWireError::Overflow {
-                    detail: "尾数乘法超出 u128 范围".into(),
-                })?
+            u128::from(digit).checked_mul(factor).ok_or_else(|| PgWireError::Overflow {
+                detail: "尾数乘法超出 u128 范围".into(),
+            })?
         } else if exp10 <= -4 {
             return Err(PgWireError::InvalidWireFormat {
                 detail: format!(
@@ -311,11 +289,7 @@ fn decode_pg_numeric_wire(raw: &[u8]) -> Result<PgNumericWire, PgWireError> {
         })?;
     }
 
-    let sign = if parsed.is_negative {
-        NumericSign::Negative
-    } else {
-        NumericSign::Positive
-    };
+    let sign = if parsed.is_negative { NumericSign::Negative } else { NumericSign::Positive };
     let mantissa = signed_i128_from_magnitude(abs, sign)?;
     Ok(PgNumericWire { mantissa, scale })
 }

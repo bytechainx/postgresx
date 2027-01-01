@@ -16,10 +16,7 @@ const NANOS_PER_MICRO: i64 = 1_000;
 pub fn check_pg_timestamp_lossless(unix_ns: i64) -> Result<i64, PgWireError> {
     let sub_micro_ns = unix_ns % NANOS_PER_MICRO;
     if sub_micro_ns != 0 {
-        return Err(PgWireError::SubMicrosecondTruncation {
-            unix_ns,
-            sub_micro_ns,
-        });
+        return Err(PgWireError::SubMicrosecondTruncation { unix_ns, sub_micro_ns });
     }
     Ok(unix_ns / NANOS_PER_MICRO)
 }

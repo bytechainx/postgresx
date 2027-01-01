@@ -27,9 +27,7 @@ impl Migration {
         let name = name.into();
         let sql = sql.into();
         if version <= 0 {
-            return Err(PostgresError::Config(
-                "migration version 必须 > 0".to_string(),
-            ));
+            return Err(PostgresError::Config("migration version 必须 > 0".to_string()));
         }
         if name.trim().is_empty() {
             return Err(PostgresError::Config("migration name 不能为空".to_string()));
@@ -38,9 +36,7 @@ impl Migration {
             return Err(PostgresError::Config("migration sql 不能为空".to_string()));
         }
         if name.len() > 256 {
-            return Err(PostgresError::Config(
-                "migration name 过长（≤256）".to_string(),
-            ));
+            return Err(PostgresError::Config("migration name 过长（≤256）".to_string()));
         }
         Ok(Self { version, name, sql })
     }
@@ -67,11 +63,7 @@ mod tests {
         assert_eq!(first.checksum(), first.checksum());
         assert_eq!(first.checksum().len(), 64);
         let second = Migration::new(1, "a", "CREATE TABLE t (id int); ").expect("迁移");
-        assert_ne!(
-            first.checksum(),
-            second.checksum(),
-            "空白变化必须改变 checksum"
-        );
+        assert_ne!(first.checksum(), second.checksum(), "空白变化必须改变 checksum");
     }
 
     #[test]

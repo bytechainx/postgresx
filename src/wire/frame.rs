@@ -68,12 +68,10 @@ pub(super) fn parse_pg_numeric_frame(raw: &[u8]) -> Result<ParsedPgNumeric, PgWi
     let ndigits = usize::try_from(ndigits_i16).map_err(|_| PgWireError::InvalidWireFormat {
         detail: format!("ndigits 非法: {ndigits_i16}"),
     })?;
-    let expected_len = ndigits
-        .checked_mul(2)
-        .and_then(|n| n.checked_add(NUMERIC_HEADER_LEN))
-        .ok_or_else(|| PgWireError::InvalidWireFormat {
-            detail: "ndigits 长度计算溢出".into(),
-        })?;
+    let expected_len =
+        ndigits.checked_mul(2).and_then(|n| n.checked_add(NUMERIC_HEADER_LEN)).ok_or_else(
+            || PgWireError::InvalidWireFormat { detail: "ndigits 长度计算溢出".into() },
+        )?;
     if raw.len() != expected_len {
         return Err(PgWireError::InvalidWireFormat {
             detail: format!(
@@ -94,12 +92,7 @@ pub(super) fn parse_pg_numeric_frame(raw: &[u8]) -> Result<ParsedPgNumeric, PgWi
         digits.push(digit);
     }
 
-    Ok(ParsedPgNumeric {
-        weight,
-        is_negative,
-        dscale,
-        digits,
-    })
+    Ok(ParsedPgNumeric { weight, is_negative, dscale, digits })
 }
 
 /// 将 1..=4 位 ASCII 数字切片转为 `u16`（调用方已校验全为 ASCII 数字）。
@@ -114,9 +107,7 @@ pub(super) fn parse_ascii_group(bytes: &[u8]) -> u16 {
 /// 校验并拆分规范十进制字符串为 `(is_negative, int_part, frac_part)`。
 pub(super) fn parse_decimal_components(input: &str) -> Result<(bool, &str, &str), PgWireError> {
     if input.is_empty() {
-        return Err(PgWireError::InvalidDecimalString {
-            detail: "输入不能为空".into(),
-        });
+        return Err(PgWireError::InvalidDecimalString { detail: "输入不能为空".into() });
     }
     if input.bytes().any(|b| b.is_ascii_whitespace()) {
         return Err(PgWireError::InvalidDecimalString {
@@ -208,11 +199,9 @@ pub(super) fn signed_i128_from_magnitude(
             match abs.cmp(&min_mag) {
                 std::cmp::Ordering::Equal => Ok(i128::MIN),
                 std::cmp::Ordering::Less => {
-                    i128::try_from(abs)
-                        .map(|val| -val)
-                        .map_err(|_| PgWireError::Overflow {
-                            detail: format!("负数尾数 -{abs} 超出 i128::MIN"),
-                        })
+                    i128::try_from(abs).map(|val| -val).map_err(|_| PgWireError::Overflow {
+                        detail: format!("负数尾数 -{abs} 超出 i128::MIN"),
+                    })
                 }
                 std::cmp::Ordering::Greater => Err(PgWireError::Overflow {
                     detail: format!("负数尾数 -{abs} 超出 i128::MIN"),

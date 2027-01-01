@@ -50,10 +50,7 @@ fn main() {
         black_box(error_kind_from_sqlstate("23505"));
     }
     let elapsed = start.elapsed();
-    #[expect(
-        clippy::print_stdout,
-        reason = "自定义基准测试入口需要向 stdout 输出吞吐报告"
-    )]
+    #[expect(clippy::print_stdout, reason = "自定义基准测试入口需要向 stdout 输出吞吐报告")]
     {
         println!(
             "bench_postgresx_hot_path: iters={n} total={elapsed:?} per_iter={:?}",

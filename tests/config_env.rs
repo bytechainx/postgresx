@@ -47,9 +47,7 @@ struct EnvGuard<'a> {
 
 impl EnvGuard<'_> {
     fn new(vars: &[(&str, &str)]) -> Self {
-        let lock = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lock = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         clear_managed();
         for (key, value) in vars {
             std::env::set_var(key, value);
@@ -98,33 +96,12 @@ fn builder_defaults_port_and_pool_size() {
 #[test]
 fn validate_rejects_invalid_combinations() {
     let cases = [
-        (
-            "缺少 host",
-            PostgresConfig::builder().database("db").user("u").build(),
-        ),
-        (
-            "空 host",
-            PostgresConfig::builder()
-                .host("   ")
-                .database("db")
-                .user("u")
-                .build(),
-        ),
-        (
-            "缺少 database",
-            PostgresConfig::builder()
-                .host("127.0.0.1")
-                .user("u")
-                .build(),
-        ),
+        ("缺少 host", PostgresConfig::builder().database("db").user("u").build()),
+        ("空 host", PostgresConfig::builder().host("   ").database("db").user("u").build()),
+        ("缺少 database", PostgresConfig::builder().host("127.0.0.1").user("u").build()),
         (
             "端口为 0",
-            PostgresConfig::builder()
-                .host("127.0.0.1")
-                .database("db")
-                .user("u")
-                .port(0)
-                .build(),
+            PostgresConfig::builder().host("127.0.0.1").database("db").user("u").port(0).build(),
         ),
         (
             "池上限为 0",
@@ -157,10 +134,7 @@ fn validate_rejects_invalid_combinations() {
     ];
     for (label, result) in cases {
         let error = result.expect_err(label);
-        assert!(
-            matches!(error, PostgresError::Config(_)),
-            "{label}: {error}"
-        );
+        assert!(matches!(error, PostgresError::Config(_)), "{label}: {error}");
     }
 }
 
@@ -235,10 +209,7 @@ fn url_parsing_covers_common_forms() {
         "postgres://host/db?sslmode=wat",
         "postgres://host:5432/db?connect_timeout=abc",
     ] {
-        assert!(
-            PostgresConfig::from_url(bad).is_err(),
-            "非法 URL 必须拒绝: {bad}"
-        );
+        assert!(PostgresConfig::from_url(bad).is_err(), "非法 URL 必须拒绝: {bad}");
     }
 }
 
@@ -313,10 +284,7 @@ fn from_env_requires_core_fields() {
 #[test]
 fn from_env_supports_url_base_with_overrides() {
     let _guard = EnvGuard::new(&[
-        (
-            ENV_URL,
-            "postgres://urluser:urlsecret@127.0.0.1:5432/urldb?sslmode=disable",
-        ),
+        (ENV_URL, "postgres://urluser:urlsecret@127.0.0.1:5432/urldb?sslmode=disable"),
         (ENV_DATABASE, "override_db"),
     ]);
     let config = PostgresConfig::from_env().expect("URL 基底 + 覆盖");

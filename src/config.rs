@@ -268,10 +268,7 @@ impl fmt::Debug for PostgresConfig {
             .field("tls_client_cert", &self.tls_client_cert)
             .field(
                 "tls_client_key",
-                &self
-                    .tls_client_key
-                    .as_ref()
-                    .map(|_| PathBuf::from("<redacted>")),
+                &self.tls_client_key.as_ref().map(|_| PathBuf::from("<redacted>")),
             )
             .finish()
     }
@@ -364,11 +361,7 @@ impl PostgresConfig {
         let mut config = deadpool_postgres::Config::new();
         // tls_server_name 存在且 host 为 IP 时，hostaddr=IP、host=server_name，
         // 使 SNI/证书校验名与 TCP 目标分离（企业自签证书常见场景）。
-        if let Some(server_name) = self
-            .tls_server_name
-            .as_deref()
-            .filter(|name| !name.is_empty())
-        {
+        if let Some(server_name) = self.tls_server_name.as_deref().filter(|name| !name.is_empty()) {
             match self.host.parse::<IpAddr>() {
                 Ok(ip) => {
                     config.hostaddr = Some(ip);
@@ -396,10 +389,8 @@ impl PostgresConfig {
         if let Some(timeout) = self.connect_timeout {
             config.connect_timeout = Some(timeout);
         }
-        config.options = Some(format!(
-            "-c statement_timeout={}",
-            self.operation_timeout.as_millis()
-        ));
+        config.options =
+            Some(format!("-c statement_timeout={}", self.operation_timeout.as_millis()));
         config.manager = Some(deadpool_postgres::ManagerConfig {
             // Clean：归还时校验并清空 session 状态，避免脏事务污染下一个借用者。
             recycling_method: deadpool_postgres::RecyclingMethod::Clean,
@@ -423,10 +414,7 @@ pub fn host_is_local(host: &str) -> bool {
     if host.starts_with('/') {
         return true;
     }
-    let bare = host
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-        .unwrap_or(host);
+    let bare = host.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(host);
     bare.eq_ignore_ascii_case("localhost")
         || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
@@ -499,22 +487,9 @@ mod tests {
 
     #[test]
     fn invalid_configs_are_rejected() {
-        assert!(PostgresConfig::builder()
-            .database("db")
-            .user("u")
-            .build()
-            .is_err());
-        assert!(PostgresConfig::builder()
-            .host(" ")
-            .database("db")
-            .user("u")
-            .build()
-            .is_err());
-        assert!(PostgresConfig::builder()
-            .host("127.0.0.1")
-            .user("u")
-            .build()
-            .is_err());
+        assert!(PostgresConfig::builder().database("db").user("u").build().is_err());
+        assert!(PostgresConfig::builder().host(" ").database("db").user("u").build().is_err());
+        assert!(PostgresConfig::builder().host("127.0.0.1").user("u").build().is_err());
         assert!(PostgresConfig::builder()
             .host("127.0.0.1")
             .database("db")
@@ -695,15 +670,9 @@ acquire_timout_ms = 500
 
     #[test]
     fn sslmode_parse_aliases() {
-        assert_eq!(
-            SslMode::parse(" DISABLE ").expect("disable"),
-            SslMode::Disable
-        );
+        assert_eq!(SslMode::parse(" DISABLE ").expect("disable"), SslMode::Disable);
         assert_eq!(SslMode::parse("allow").expect("allow"), SslMode::Prefer);
-        assert_eq!(
-            SslMode::parse("verify-full").expect("verify-full"),
-            SslMode::Require
-        );
+        assert_eq!(SslMode::parse("verify-full").expect("verify-full"), SslMode::Require);
         assert!(SslMode::parse("wat").is_err());
     }
 }

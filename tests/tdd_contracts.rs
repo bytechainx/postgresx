@@ -39,15 +39,8 @@ use postgresx::{
 /// 环境变量是进程级共享状态；本文件内串行化修改，避免并行用例互相干扰。
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-const MANAGED_ENV: &[&str] = &[
-    ENV_URL,
-    ENV_HOST,
-    ENV_PORT,
-    ENV_DATABASE,
-    ENV_USER,
-    ENV_PASSWORD,
-    ENV_SSLMODE,
-];
+const MANAGED_ENV: &[&str] =
+    &[ENV_URL, ENV_HOST, ENV_PORT, ENV_DATABASE, ENV_USER, ENV_PASSWORD, ENV_SSLMODE];
 
 struct EnvGuard<'a> {
     _lock: std::sync::MutexGuard<'a, ()>,
@@ -55,9 +48,7 @@ struct EnvGuard<'a> {
 
 impl EnvGuard<'_> {
     fn new(vars: &[(&str, &str)]) -> Self {
-        let lock = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lock = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for key in MANAGED_ENV {
             std::env::remove_var(key);
         }
@@ -97,10 +88,7 @@ fn from_env_url_base_priority() {
     {
         let _guard = EnvGuard::new(&[]);
         let error = PostgresConfig::from_env().expect_err("缺少必填环境变量必须失败");
-        assert!(
-            matches!(error, PostgresError::Config(_)),
-            "应为 Config 错误: {error}"
-        );
+        assert!(matches!(error, PostgresError::Config(_)), "应为 Config 错误: {error}");
         assert!(error.to_string().contains(ENV_HOST), "错误应指出缺失项");
     }
     {
@@ -119,10 +107,7 @@ fn from_env_url_base_priority() {
     {
         // 散字段覆盖 _URL 对应项。
         let _guard = EnvGuard::new(&[
-            (
-                ENV_URL,
-                "postgres://urluser:urlsecret@127.0.0.1:5433/urldb?sslmode=disable",
-            ),
+            (ENV_URL, "postgres://urluser:urlsecret@127.0.0.1:5433/urldb?sslmode=disable"),
             (ENV_DATABASE, "override_db"),
             (ENV_PORT, "6000"),
         ]);
@@ -205,12 +190,10 @@ fn validate_remote_requires_ssl() {
 /// `PostgresPool::connect`：不可达地址必须报错，且分类为可重试。
 #[tokio::test]
 async fn connect_refused_is_retryable() {
-    let result = tokio::time::timeout(
-        Duration::from_secs(10),
-        PostgresPool::connect(refused_config()),
-    )
-    .await
-    .expect("connect 必须受内部超时约束，不得悬挂");
+    let result =
+        tokio::time::timeout(Duration::from_secs(10), PostgresPool::connect(refused_config()))
+            .await
+            .expect("connect 必须受内部超时约束，不得悬挂");
     let error = result.expect_err("不可达地址不得连接成功");
     assert!(error.is_retryable(), "连接失败应可重试: {error}");
 }
@@ -219,10 +202,7 @@ async fn connect_refused_is_retryable() {
 #[tokio::test]
 async fn acquire_rejects_zero_deadline() {
     let pool = PostgresPool::new(refused_config()).expect("建池（不联网）");
-    let error = pool
-        .acquire_with(Duration::ZERO)
-        .await
-        .expect_err("零 deadline 必须拒绝");
+    let error = pool.acquire_with(Duration::ZERO).await.expect_err("零 deadline 必须拒绝");
     assert!(matches!(error, PostgresError::Config(_)), "{error}");
     pool.close();
 }
@@ -232,10 +212,7 @@ async fn acquire_rejects_zero_deadline() {
 async fn execute_on_closed_pool_fails() {
     let pool = PostgresPool::new(refused_config()).expect("建池（不联网）");
     pool.close();
-    let error = pool
-        .execute("SELECT 1", &[])
-        .await
-        .expect_err("关闭后不得执行");
+    let error = pool.execute("SELECT 1", &[]).await.expect_err("关闭后不得执行");
     assert!(matches!(error, PostgresError::Connection(_)), "{error}");
 }
 
@@ -244,10 +221,7 @@ async fn execute_on_closed_pool_fails() {
 async fn query_on_closed_pool_fails() {
     let pool = PostgresPool::new(refused_config()).expect("建池（不联网）");
     pool.close();
-    let error = pool
-        .query("SELECT 1", &[])
-        .await
-        .expect_err("关闭后不得查询");
+    let error = pool.query("SELECT 1", &[]).await.expect_err("关闭后不得查询");
     assert!(matches!(error, PostgresError::Connection(_)), "{error}");
 }
 
@@ -277,10 +251,7 @@ async fn ping_on_closed_pool_fails() {
 async fn health_check_on_closed_pool_fails() {
     let pool = PostgresPool::new(refused_config()).expect("建池（不联网）");
     pool.close();
-    let error = pool
-        .health_check()
-        .await
-        .expect_err("关闭后 health_check 必须失败");
+    let error = pool.health_check().await.expect_err("关闭后 health_check 必须失败");
     assert!(matches!(error, PostgresError::Connection(_)), "{error}");
 }
 
@@ -294,23 +265,12 @@ async fn migrator_verify_fails_closed_on_mismatch() {
         Migration::new(2, "b", "CREATE TABLE b (id int);").expect("迁移"),
     ];
     let applied = vec![
-        AppliedMigration {
-            version: 1,
-            name: "a".into(),
-            checksum: "deadbeef".into(),
-        },
-        AppliedMigration {
-            version: 99,
-            name: "orphan".into(),
-            checksum: "x".into(),
-        },
+        AppliedMigration { version: 1, name: "a".into(), checksum: "deadbeef".into() },
+        AppliedMigration { version: 99, name: "orphan".into(), checksum: "x".into() },
     ];
     let status = MigrationStatus::compute(applied, &plan);
     assert!(!status.is_boot_ok(), "mismatch/未知版本不得放行启动");
-    assert!(
-        ensure_boot_ok(&status).is_err(),
-        "ensure_boot_ok 必须与 verify 同一判定"
-    );
+    assert!(ensure_boot_ok(&status).is_err(), "ensure_boot_ok 必须与 verify 同一判定");
 
     // 网络面：不可达库上 verify 必须报错，绝不返回「已同步」。
     let pool = PostgresPool::new(refused_config()).expect("建池（不联网）");
@@ -328,16 +288,10 @@ async fn migrator_verify_fails_closed_on_mismatch() {
 #[test]
 fn error_is_retryable_classification() {
     for code in ["08006", "40001", "40P01", "53300", "55P03", "57P01"] {
-        assert!(
-            error_from_sqlstate(code, "transient").is_retryable(),
-            "{code} 应可重试"
-        );
+        assert!(error_from_sqlstate(code, "transient").is_retryable(), "{code} 应可重试");
     }
     for code in ["23505", "42P01", "57014", "99999", "23503"] {
-        assert!(
-            !error_from_sqlstate(code, "permanent").is_retryable(),
-            "{code} 不得自动重试"
-        );
+        assert!(!error_from_sqlstate(code, "permanent").is_retryable(), "{code} 不得自动重试");
     }
     assert!(!PostgresError::Config(String::new()).is_retryable());
     assert!(PostgresError::Timeout(String::new()).is_retryable());

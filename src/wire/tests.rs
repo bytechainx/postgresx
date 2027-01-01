@@ -48,10 +48,7 @@ fn try_new_enforces_max_scale() {
     );
     assert_eq!(
         PgNumericWire::try_new(0, u8::MAX),
-        Err(PgWireError::ScaleOutOfRange {
-            scale: u16::from(u8::MAX),
-            max: 18,
-        })
+        Err(PgWireError::ScaleOutOfRange { scale: u16::from(u8::MAX), max: 18 })
     );
 }
 
@@ -95,17 +92,7 @@ fn canonical_string_roundtrip_and_formatting() {
 
 #[test]
 fn from_canonical_str_rejects_special_and_invalid_inputs() {
-    for special in [
-        "NaN",
-        "nan",
-        "+NaN",
-        "-NaN",
-        "Inf",
-        "+Inf",
-        "-Inf",
-        "Infinity",
-        "-Infinity",
-    ] {
+    for special in ["NaN", "nan", "+NaN", "-NaN", "Inf", "+Inf", "-Inf", "Infinity", "-Infinity"] {
         assert!(
             matches!(
                 PgNumericWire::from_canonical_str(special),
@@ -114,9 +101,7 @@ fn from_canonical_str_rejects_special_and_invalid_inputs() {
             "必须拒绝特殊值: {special}"
         );
     }
-    for bad in [
-        "", " ", " 1", "1 ", "+", "-", ".", ".5", "5.", "1e5", "1_000", "1.2.3", "abc",
-    ] {
+    for bad in ["", " ", " 1", "1 ", "+", "-", ".", ".5", "5.", "1e5", "1_000", "1.2.3", "abc"] {
         assert!(
             matches!(
                 PgNumericWire::from_canonical_str(bad),
@@ -166,10 +151,7 @@ fn pg_binary_roundtrip_covers_extremes_weights_and_all_scales() {
         for scale in 0..=MAX_NUMERIC_SCALE {
             let wire = PgNumericWire::try_new(mantissa, scale).expect("构造成功");
             let decoded = roundtrip_wire(wire);
-            assert_eq!(
-                decoded, wire,
-                "roundtrip 不一致: mantissa={mantissa}, scale={scale}"
-            );
+            assert_eq!(decoded, wire, "roundtrip 不一致: mantissa={mantissa}, scale={scale}");
         }
     }
 }
@@ -178,14 +160,8 @@ fn pg_binary_roundtrip_covers_extremes_weights_and_all_scales() {
 fn pg_binary_encoding_matches_postgres_base10000_vectors() {
     // 0 (scale=2) -> ndigits=0, weight=0, sign=0x0000, dscale=2
     let mut buf = BytesMut::new();
-    PgNumericWire::try_new(0, 2)
-        .expect("0.00")
-        .to_sql(&Type::NUMERIC, &mut buf)
-        .expect("encode");
-    assert_eq!(
-        buf.as_ref(),
-        encode_raw_pg_numeric(0, 0, NUMERIC_SIGN_POS, 2, &[])
-    );
+    PgNumericWire::try_new(0, 2).expect("0.00").to_sql(&Type::NUMERIC, &mut buf).expect("encode");
+    assert_eq!(buf.as_ref(), encode_raw_pg_numeric(0, 0, NUMERIC_SIGN_POS, 2, &[]));
 
     // 12345.6789 -> ndigits=3, weight=1, sign=0x0000, dscale=4, digits=[1, 2345, 6789]
     buf.clear();
@@ -193,10 +169,7 @@ fn pg_binary_encoding_matches_postgres_base10000_vectors() {
         .expect("12345.6789")
         .to_sql(&Type::NUMERIC, &mut buf)
         .expect("encode");
-    assert_eq!(
-        buf.as_ref(),
-        encode_raw_pg_numeric(3, 1, NUMERIC_SIGN_POS, 4, &[1, 2345, 6789])
-    );
+    assert_eq!(buf.as_ref(), encode_raw_pg_numeric(3, 1, NUMERIC_SIGN_POS, 4, &[1, 2345, 6789]));
 
     // 0.000012 -> ndigits=1, weight=-2, sign=0x0000, dscale=6, digits=[1200]
     buf.clear();
@@ -204,10 +177,7 @@ fn pg_binary_encoding_matches_postgres_base10000_vectors() {
         .expect("0.000012")
         .to_sql(&Type::NUMERIC, &mut buf)
         .expect("encode");
-    assert_eq!(
-        buf.as_ref(),
-        encode_raw_pg_numeric(1, -2, NUMERIC_SIGN_POS, 6, &[1200])
-    );
+    assert_eq!(buf.as_ref(), encode_raw_pg_numeric(1, -2, NUMERIC_SIGN_POS, 6, &[1200]));
 
     // -10000.00 -> ndigits=1, weight=1, sign=0x4000, dscale=2, digits=[1]
     buf.clear();
@@ -215,10 +185,7 @@ fn pg_binary_encoding_matches_postgres_base10000_vectors() {
         .expect("-10000.00")
         .to_sql(&Type::NUMERIC, &mut buf)
         .expect("encode");
-    assert_eq!(
-        buf.as_ref(),
-        encode_raw_pg_numeric(1, 1, NUMERIC_SIGN_NEG, 2, &[1])
-    );
+    assert_eq!(buf.as_ref(), encode_raw_pg_numeric(1, 1, NUMERIC_SIGN_NEG, 2, &[1]));
 }
 
 #[test]
@@ -335,18 +302,9 @@ fn check_pg_timestamp_lossless_detects_sub_microsecond_truncation() {
     assert_eq!(check_pg_timestamp_lossless(0), Ok(0));
     assert_eq!(check_pg_timestamp_lossless(1_000), Ok(1));
     assert_eq!(check_pg_timestamp_lossless(-1_000), Ok(-1));
-    assert_eq!(
-        check_pg_timestamp_lossless(1_700_000_000_123_456_000),
-        Ok(1_700_000_000_123_456)
-    );
-    assert_eq!(
-        check_pg_timestamp_lossless(i64::MAX - 807),
-        Ok(9_223_372_036_854_775)
-    );
-    assert_eq!(
-        check_pg_timestamp_lossless(i64::MIN + 808),
-        Ok(-9_223_372_036_854_775)
-    );
+    assert_eq!(check_pg_timestamp_lossless(1_700_000_000_123_456_000), Ok(1_700_000_000_123_456));
+    assert_eq!(check_pg_timestamp_lossless(i64::MAX - 807), Ok(9_223_372_036_854_775));
+    assert_eq!(check_pg_timestamp_lossless(i64::MIN + 808), Ok(-9_223_372_036_854_775));
 
     for (bad, rem) in [
         (1_i64, 1_i64),
@@ -360,10 +318,7 @@ fn check_pg_timestamp_lossless_detects_sub_microsecond_truncation() {
     ] {
         assert_eq!(
             check_pg_timestamp_lossless(bad),
-            Err(PgWireError::SubMicrosecondTruncation {
-                unix_ns: bad,
-                sub_micro_ns: rem,
-            })
+            Err(PgWireError::SubMicrosecondTruncation { unix_ns: bad, sub_micro_ns: rem })
         );
     }
 }
